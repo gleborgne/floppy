@@ -8,6 +8,8 @@ import {
 import { matchesAny } from "./levels.ts";
 import { AZURE_DEVOPS, OBSIDIAN } from "./logos.ts";
 import { connectorSecrets, errText, makeConnection, open, wrap, type Connection, type RawTool, type Spec } from "./connection.ts";
+import { callbackUrl, DEFAULT_REDIRECT, OAuthConfig, oauthUrl } from "./oauth-config.ts";
+import { McpOAuth, oauthError, signInRequired } from "./oauth.ts";
 
 type Raw = Record<string, unknown>;
 type Values = Record<string, unknown>;
@@ -42,7 +44,7 @@ export function toSpec(raw: Raw): Spec {
     ...(raw.cwd ? { cwd: String(raw.cwd) } : {}),
     ...(raw.url ? { url: String(raw.url) } : {}),
     headers: record(raw.headers),
-    ...(auth ? { auth } : {}),
+    ...(auth ? { auth: auth.type === "oauth" ? OAuthConfig.parse(auth) : auth } : {}),
     cloud: raw.cloud === true,
     levels: (raw.levels ?? {}) as Spec["levels"],
     ...(raw.trustAnnotations === true || raw.trust_annotations === true ? { trustAnnotations: true } : {}),
@@ -87,7 +89,7 @@ export const KINDS: ItemKind[] = [
   {
     id: "mcp-remote",
     label: t("Serveur MCP distant", "Remote MCP server"),
-    description: t("Une adresse web (HTTP). Connexion par jeton ou Azure CLI. Ex. Azure DevOps.", "A web address (HTTP). Sign in with a token or Azure CLI. E.g. Azure DevOps."),
+    description: t("Une adresse web (HTTP). Connexion OAuth, par jeton ou Azure CLI.", "A web address (HTTP). OAuth, token or Azure CLI sign-in."),
     cloud: true,
     fields: [
       labelField(t("Ex. Azure DevOps", "E.g. Azure DevOps")),
@@ -97,11 +99,16 @@ export const KINDS: ItemKind[] = [
         options: [
           { value: "none", label: t("Aucune", "None") },
           { value: "token", label: t("Jeton", "Token") },
+          { value: "oauth", label: t("OAuth (navigateur)", "OAuth (browser)") },
           { value: "azcli", label: t("Azure CLI (az login)", "Azure CLI (az login)") },
         ],
       },
       { key: "token", label: t("Jeton", "Token"), type: "secret", showIf: { key: "connection", values: ["token"] }, hint: t("Rangé dans le coffre de mots de passe du système.", "Kept in the system password vault.") },
       { key: "resource", label: t("Ressource Azure", "Azure resource"), type: "text", showIf: { key: "connection", values: ["azcli"] }, placeholder: "https://mcp.dev.azure.com" },
+      { key: "clientId", label: t("Identifiant client OAuth", "OAuth client ID"), type: "text", required: true, showIf: { key: "connection", values: ["oauth"] }, hint: t("Inscris d'abord ton client auprès du fournisseur du serveur MCP.", "Register your client with the MCP server's provider first.") },
+      { key: "clientSecret", label: t("Secret client OAuth (facultatif)", "OAuth client secret (optional)"), type: "secret", showIf: { key: "connection", values: ["oauth"] }, hint: t("Rangé uniquement dans le coffre de mots de passe du système.", "Kept only in the system password vault.") },
+      { key: "scopes", label: t("Autorisations OAuth", "OAuth scopes"), type: "list", showIf: { key: "connection", values: ["oauth"] }, hint: t("Celles documentées par le fournisseur. Vide : celles annoncées par le serveur MCP.", "Use the scopes documented by the provider. Empty: those advertised by the MCP server.") },
+      { key: "redirectUrl", label: t("Adresse de retour OAuth", "OAuth callback address"), type: "text", default: DEFAULT_REDIRECT, showIf: { key: "connection", values: ["oauth"] }, hint: t("Inscris exactement cette adresse auprès du fournisseur. Le port local doit être libre ; chemin /oauth/callback.", "Register this exact address with the provider. The local port must be free; path /oauth/callback.") },
       { key: "cloud", label: t("Données dans le cloud", "Data in the cloud"), type: "boolean", default: true, hint: cloudHint },
       { key: "levels", label: t("Niveau par outil", "Level per tool"), type: "keyvalue", advanced: true, hint: t("outil = read (sans accord), write, send, delete (avec accord) ou never (interdit). Ex. : ask = read. Par défaut, un outil inconnu demande ton accord.", "tool = read (no approval), write, send, delete (with approval) or never (forbidden). E.g.: ask = read. By default, an unknown tool asks for your approval.") },
       { key: "trustAnnotations", label: t("Croire ses outils « lecture seule »", "Trust its \"read-only\" tools"), type: "boolean", default: false, advanced: true, hint: t("Le serveur marque certains outils « lecture seule » : ils passent alors sans accord. À cocher seulement pour un serveur de confiance.", "The server marks some tools \"read-only\": they then run without approval. Tick only for a server you trust.") },
@@ -167,6 +174,13 @@ export function formToPatch(kind: string, v: Values): Raw {
       if (!/^https?:\/\/[A-Za-z0-9._:/-]+$/.test(resource)) throw new TextError(t("Ressource Azure invalide.", "Invalid Azure resource."));
       auth = { type: "azcli", resource };
     } else if (conn === "token") auth = { type: "token" };
+    else if (conn === "oauth") {
+      oauthUrl(url);
+      const clientId = str(v.clientId);
+      if (!clientId) throw new TextError(t("Renseigne l'identifiant du client OAuth préenregistré.", "Enter the pre-registered OAuth client ID."));
+      const redirectUrl = callbackUrl(str(v.redirectUrl) || DEFAULT_REDIRECT).href;
+      auth = { type: "oauth", clientId, scopes: list(v.scopes), redirectUrl };
+    } else if (conn !== "none") throw new TextError(t("Mode de connexion inconnu.", "Unknown sign-in mode."));
     return { kind, label, url, auth, cloud: v.cloud !== false, ...(list(v.toolFilter).length ? { include: list(v.toolFilter) } : {}), levels: levelsOf(v.levels), trustAnnotations: v.trustAnnotations === true, note: str(v.note) || null };
   }
   if (kind === "command") {
@@ -256,11 +270,38 @@ export function declareConnectors(ctx: Context, base: Record<string, Raw>): Conn
   };
 
   const conns = new Map<string, Connection>();
+  const oauth = new Map<string, McpOAuth>();
+  let stopped = false;
+  const oauthOf = (id: string): McpOAuth | undefined => {
+    if (stopped) return undefined;
+    const spec = specOf(id);
+    if (spec?.auth?.type !== "oauth") return undefined;
+    let session = oauth.get(id);
+    if (!session) {
+      session = new McpOAuth(ctx, id, spec.url!, spec.auth, sec.oauthClientSecret.get(id), () => {
+        // Un refus de renouvellement retire aussi les outils d'une connexion déjà ouverte.
+        if (session && !session.connected && !session.pending) void conns.get(id)?.disconnect();
+        ctx.items.changed();
+      });
+      oauth.set(id, session);
+    }
+    return session;
+  };
+  const stopOAuth = (id: string, forget = false): void => {
+    const session = oauth.get(id);
+    if (forget) {
+      session?.logout();
+      ctx.secrets.delete(`tools/${ctx.id}/oauth/${id}/session`);
+    }
+    session?.stop();
+    oauth.delete(id);
+  };
   const connOf = (id: string): Connection => {
     let c = conns.get(id);
     if (!c) {
       c = makeConnection(ctx, id, {
         spec: () => specOf(id)!,
+        oauth: () => oauthOf(id),
         visible: (name) => passes(name, specOf(id)!, store.child(id, name)),
         onTools: (tools) => {
           const next: Cached[] = tools.map((tl) => ({ name: tl.name, level: tl.level, ...(tl.rule ? { rule: tl.rule } : {}), description: tl.description.slice(0, 160) }));
@@ -281,6 +322,8 @@ export function declareConnectors(ctx: Context, base: Record<string, Raw>): Conn
     if (kind === "mcp-remote") {
       if (str(v.connection) === "token") sec.token.apply(id, v.token);
       else sec.token.remove(id);
+      if (str(v.connection) === "oauth") sec.oauthClientSecret.apply(id, v.clientSecret);
+      else sec.oauthClientSecret.remove(id);
     }
   };
 
@@ -301,6 +344,7 @@ export function declareConnectors(ctx: Context, base: Record<string, Raw>): Conn
         connection: spec.auth?.type ?? "none",
         ...(spec.auth?.type === "token" ? { token: sec.token.shown(id) } : {}),
         ...(spec.auth?.type === "azcli" ? { resource: spec.auth.resource } : {}),
+        ...(spec.auth?.type === "oauth" ? { clientId: spec.auth.clientId, scopes: spec.auth.scopes, redirectUrl: spec.auth.redirectUrl, clientSecret: sec.oauthClientSecret.shown(id) } : {}),
         toolFilter: spec.include ?? [], levels: spec.levels, trustAnnotations: spec.trustAnnotations === true, note: spec.note ?? "",
       };
     }
@@ -332,6 +376,12 @@ export function declareConnectors(ctx: Context, base: Record<string, Raw>): Conn
       } else { status = "off"; statusText = t("éteint", "off"); }
     }
     const label = spec.label ?? id;
+    const session = spec.auth?.type === "oauth" ? oauthOf(id) : undefined;
+    if (on && session) {
+      if (session.pending) { status = "loading"; statusText = t("connexion dans le navigateur · Se déconnecter pour annuler", "signing in in the browser · Sign out to cancel"); }
+      else if (session.error) { status = "error"; statusText = session.error; }
+      else if (!session.connected) { status = "off"; statusText = signInRequired().text; }
+    }
     const logo = c?.icon() ?? brandLogo(spec);
     return {
       id, label, ...(logo ? { logo } : {}), enabled: on, status, statusText, cloud: spec.cloud, kind: spec.kind,
@@ -341,6 +391,10 @@ export function declareConnectors(ctx: Context, base: Record<string, Raw>): Conn
       editable: true, removable: true, toggleable: true,
       children: childrenOf(id, spec),
       aliases: [id, label],
+      ...(session ? { actions: [
+        ...(on ? [{ id: "login", label: t("Se connecter", "Sign in") }] : []),
+        { id: "logout", label: t("Se déconnecter", "Sign out") },
+      ] } : {}),
     };
   };
 
@@ -367,7 +421,7 @@ export function declareConnectors(ctx: Context, base: Record<string, Raw>): Conn
       const name = String(patch.label);
       let text: Text = t(`« ${name} » est ajouté et allumé.`, `“${name}” is added and turned on.`);
       let ok = true;
-      try { await connOf(id).connect(); } catch (e) {
+      try { if (oauthOf(id) && !oauthOf(id)!.connected) text = signInRequired().text; else await connOf(id).connect(); } catch (e) {
         ok = false;
         text = wrap(errText(e), (s) => `« ${name} » est ajouté, mais la connexion échoue : ${s}`, (s) => `“${name}” is added, but the connection fails: ${s}`);
       }
@@ -381,14 +435,18 @@ export function declareConnectors(ctx: Context, base: Record<string, Raw>): Conn
       let patch: Raw;
       try { patch = formToPatch(cur.kind, values); } catch (e) { return { ok: false, text: errText(e) }; }
       // Le choix des outils par l'utilisateur est gardé ; le filtre vient du formulaire.
+      const next = toSpec(patch);
+      const clientSecret = sec.oauthClientSecret.get(id);
+      stopOAuth(id, cur.url !== next.url || JSON.stringify(cur.auth) !== JSON.stringify(next.auth));
       store.update(id, patch);
       saveSecrets(id, cur.kind, values);
+      if (clientSecret !== sec.oauthClientSecret.get(id)) ctx.secrets.delete(`tools/${ctx.id}/oauth/${id}/session`);
       const c = connOf(id);
       let text: Text = t("Modifié.", "Updated.");
       let ok = true;
       await c.disconnect();
       if (isOn(id)) {
-        try { await c.connect(); } catch (e) { ok = false; text = wrap(errText(e), (s) => `Modifié, mais la connexion échoue : ${s}`, (s) => `Updated, but the connection fails: ${s}`); }
+        try { if (oauthOf(id) && !oauthOf(id)!.connected) text = signInRequired().text; else await c.connect(); } catch (e) { ok = false; text = wrap(errText(e), (s) => `Modifié, mais la connexion échoue : ${s}`, (s) => `Updated, but the connection fails: ${s}`); }
       }
       afterChange();
       return { ok, text, id };
@@ -396,6 +454,7 @@ export function declareConnectors(ctx: Context, base: Record<string, Raw>): Conn
 
     async remove(id) {
       if (!merged()[id]) return { ok: false, text: UNKNOWN };
+      stopOAuth(id, true);
       await conns.get(id)?.disconnect();
       conns.delete(id);
       store.remove(id);
@@ -404,6 +463,7 @@ export function declareConnectors(ctx: Context, base: Record<string, Raw>): Conn
       store.save();
       sec.env.remove(id);
       sec.token.remove(id);
+      sec.oauthClientSecret.remove(id);
       afterChange();
       return { ok: true, text: t("Connecteur supprimé.", "Connector removed.") };
     },
@@ -416,7 +476,7 @@ export function declareConnectors(ctx: Context, base: Record<string, Raw>): Conn
       if (on) x.enabled.push(id);
       store.save();
       const c = connOf(id);
-      if (!on) { await c.disconnect(); afterChange(); return { ok: true, text: t("Éteint.", "Turned off.") }; }
+      if (!on) { stopOAuth(id); await c.disconnect(); afterChange(); return { ok: true, text: t("Éteint.", "Turned off.") }; }
       try { await c.connect(); } catch (e) {
         afterChange();
         return { ok: false, text: wrap(errText(e), (s) => `Allumé, mais la connexion échoue : ${s}`, (s) => `Turned on, but the connection fails: ${s}`) };
@@ -436,6 +496,8 @@ export function declareConnectors(ctx: Context, base: Record<string, Raw>): Conn
     async test(kind, values, id): Promise<OpResult> {
       let spec: Spec;
       try { spec = toSpec(formToPatch(kind, values)); } catch (e) { return { ok: false, text: errText(e) }; }
+      // Tester un formulaire OAuth ne modifie jamais la session active et n'ouvre pas de page.
+      if (spec.auth?.type === "oauth") return { ok: false, text: t("Enregistre le connecteur, puis clique « Se connecter » sur sa page pour tester OAuth.", "Save the connector, then click “Sign in” on its page to test OAuth.") };
       // Secret non modifié : on prend celui déjà rangé.
       let secret: string | undefined;
       if (spec.auth?.type === "token") secret = sec.token.typedOr(id, values.token);
@@ -466,6 +528,26 @@ export function declareConnectors(ctx: Context, base: Record<string, Raw>): Conn
         return { ok: false, text: wrap(errText(e), (s) => `Connexion impossible : ${s}`, (s) => `Cannot connect: ${s}`) };
       } finally { clearTimeout(timer); }
     },
+    async action(id, action): Promise<OpResult> {
+      const session = oauthOf(id);
+      if (!session || stopped) return { ok: false, text: UNKNOWN };
+      if (action === "logout") {
+        session.logout();
+        await conns.get(id)?.disconnect();
+        afterChange();
+        return { ok: true, text: t("Déconnecté. Les jetons locaux sont effacés ; les autorisations chez le fournisseur se retirent dans ton compte.", "Signed out. Local tokens are removed; revoke provider permissions in your account.") };
+      }
+      if (action !== "login" || !isOn(id)) return { ok: false, text: t("Action indisponible.", "Action unavailable.") };
+      await conns.get(id)?.disconnect();
+      try {
+        const login = await session.login();
+        void login.done.then(async () => {
+          if (stopped || oauth.get(id) !== session || !session.connected || !isOn(id)) return;
+          await connOf(id).connect().catch(() => {});
+        }, () => {}).finally(afterChange);
+        return { ok: true, open: login.url, text: t("La page de connexion s'ouvre dans ton navigateur. Termine la connexion dans les 5 minutes ; « Se déconnecter » annule l'attente.", "The sign-in page opens in your browser. Finish within 5 minutes; “Sign out” cancels the wait.") };
+      } catch (e) { return { ok: false, text: oauthError(e).text }; }
+    },
   };
   ctx.items.declare(def);
 
@@ -474,6 +556,6 @@ export function declareConnectors(ctx: Context, base: Record<string, Raw>): Conn
       // Un serveur en panne n'empêche ni les autres ni le plugin (l'erreur est déjà journalisée).
       await Promise.allSettled(Object.keys(merged()).filter(isOn).map((id) => connOf(id).connect()));
     },
-    async stop() { await Promise.all([...conns.values()].map((c) => c.disconnect())); },
+    async stop() { stopped = true; for (const session of oauth.values()) session.stop(); oauth.clear(); await Promise.all([...conns.values()].map((c) => c.disconnect())); },
   };
 }

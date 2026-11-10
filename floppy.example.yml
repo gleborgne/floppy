@@ -48,6 +48,17 @@ plugins:
         #   auth: { type: azcli, resource: "https://mcp.dev.azure.com" }
         #   label: Azure DevOps
         #   cloud: true
+        # Remote MCP with a pre-registered OAuth client (see docs/guide/mcp-oauth.md):
+        # contoso:
+        #   label: Contoso
+        #   url: https://mcp.contoso.example/mcp
+        #   cloud: true
+        #   auth:
+        #     type: oauth
+        #     clientId: registered-client-id
+        #     redirectUrl: http://localhost:8751/oauth/callback
+        #     scopes: [files.read]
+        # Enter an optional client secret in Settings, then click Sign in on the connector.
   # --- Brain
   # Local models (GGUF) run by llama-server. Floppy downloads the right llama.cpp for this computer
   # (Settings → Brain → Download models, or the first-start window); otherwise it looks in the PATH, or set `exe` here.

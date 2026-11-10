@@ -125,6 +125,10 @@ Sources des contrats : [GPT Live WebSocket](https://developers.openai.com/api/do
 [Gemini TTS](https://ai.google.dev/gemini-api/docs/generate-content/speech-generation),
 [ElevenLabs TTS](https://elevenlabs.io/docs/api-reference/text-to-speech/stream).
 
+## Serveurs MCP distants avec OAuth
+
+Dans Connecteurs, choisis **Serveur MCP distant → OAuth (navigateur)**, puis renseigne un client préenregistré. Le [guide OAuth MCP](mcp-oauth.md) ([English](mcp-oauth.en.md)) explique l'adresse de retour locale, le secret client facultatif, les scopes et les prérequis Slack/Google. Jeton et Azure CLI restent disponibles.
+
 ## Écrire un plugin
 
 Les ressources locales suivent les besoins déclarés (règles « à la demande » du noyau, voir `docs/spec/noyau.md`) : le modèle choisi (slot `brain.main`) et la voix choisie (slot `voice.tts`) tournent dans des forks, seulement quand un plugin actif s'en sert. En Gemini Live, rien ne s'en sert : llama-server et le modèle TTS local sont libérés sans code dédié. GPT Live demande le cerveau pour la délégation : il reste. Un llama-server lancé hors de Floppy est réutilisé et jamais arrêté.

@@ -7,6 +7,8 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { errorText, imageLogo, itemSecret, slugify, T, TextError, tr, type Context, type ItemSecret, type Level, type Rule, type Text, type ToolDef, type ToolOutput, type ToolResult } from "@floppy/core";
 import { resolveLevel, type LevelSetting } from "./levels.ts";
 import { azTokenProvider, bearerFetch, runAz, type HttpFetch } from "./azcli.ts";
+import { oauthError, signInRequired, type McpOAuth } from "./oauth.ts";
+import type { OAuthConfig } from "./oauth-config.ts";
 
 /** Ce qu'un connecteur est, une fois les valeurs de la config et de l'utilisateur fusionnées. */
 export interface Spec {
@@ -18,7 +20,7 @@ export interface Spec {
   cwd?: string;
   url?: string;
   headers: Record<string, string>;
-  auth?: { type: "azcli"; resource: string } | { type: "token" };
+  auth?: { type: "azcli"; resource: string } | { type: "token" } | OAuthConfig;
   cloud: boolean;
   levels: Record<string, LevelSetting>;
   /**
@@ -55,11 +57,12 @@ export interface Opened {
   close(): Promise<void>;
 }
 
-export const secretName = (id: string, what: "env" | "token"): string => `tools/${id}/${what}`;
+export const secretName = (id: string, what: "env" | "token" | "oauthClientSecret"): string => `tools/${id}/${what}`;
 /** Les deux secrets possibles d'un connecteur : variable d'environnement (local) ou jeton (distant). */
-export const connectorSecrets = (ctx: Pick<Context, "secrets">): Record<"env" | "token", ItemSecret> => ({
+export const connectorSecrets = (ctx: Pick<Context, "secrets">): Record<"env" | "token" | "oauthClientSecret", ItemSecret> => ({
   env: itemSecret(ctx, (id) => secretName(id, "env")),
   token: itemSecret(ctx, (id) => secretName(id, "token")),
+  oauthClientSecret: itemSecret(ctx, (id) => secretName(id, "oauthClientSecret")),
 });
 
 /** Message d'une erreur : bilingue quand c'est une TextError. */
@@ -138,12 +141,12 @@ function commandTool(spec: Spec, id: string, exec: Context["exec"] | undefined):
  */
 export const MCP_HTTP_TIMEOUT_MS = 3_600_000;
 
-function makeTransport(spec: Spec, secret: string | undefined, onStderr: (s: string) => void, exec: Context["exec"] | undefined, http: Context["fetch"] | undefined): Transport {
+function makeTransport(spec: Spec, secret: string | undefined, onStderr: (s: string) => void, exec: Context["exec"] | undefined, http: Context["fetch"] | undefined, oauth?: McpOAuth, signal?: AbortSignal): Transport {
   if (spec.url) {
     const az = (r: string) => (exec ? runAz(r, exec) : Promise.reject(new TextError(T("az indisponible (plugin arrêté)", "az unavailable (plugin stopped)"))));
     // Sans `http` (essai hors contexte) : le SDK utilise son propre fetch.
-    const viaCtx: HttpFetch | undefined = http ? (url, init) => http(url, { ...init, timeoutMs: MCP_HTTP_TIMEOUT_MS }) : undefined;
-    const fetchOpt = spec.auth?.type === "azcli" && viaCtx ? bearerFetch(azTokenProvider(spec.auth.resource, az), viaCtx) : viaCtx;
+    const viaCtx: HttpFetch | undefined = http ? (url, init) => http(url, { ...init, timeoutMs: MCP_HTTP_TIMEOUT_MS, signal: AbortSignal.any([...(signal ? [signal] : []), ...(init?.signal ? [init.signal] : [])]) }) : undefined;
+    const fetchOpt = spec.auth?.type === "oauth" ? oauth?.fetch : spec.auth?.type === "azcli" && viaCtx ? bearerFetch(azTokenProvider(spec.auth.resource, az), viaCtx) : viaCtx;
     const headers = { ...spec.headers, ...(spec.auth?.type === "token" && secret ? { Authorization: `Bearer ${secret}` } : {}) };
     return new StreamableHTTPClientTransport(new URL(spec.url), { requestInit: { headers }, ...(fetchOpt ? { fetch: fetchOpt } : {}) });
   }
@@ -164,7 +167,7 @@ export const CONNECT_TIMEOUT_MS = 30_000;
 /** Ouvre un connecteur (sans rien enregistrer dans le registre d'outils). */
 export async function open(
   id: string, spec: Spec, secret: string | undefined,
-  hooks: { onStderr?: (s: string) => void; onClose?: () => void; timeoutMs?: number; exec?: Context["exec"]; fetch?: Context["fetch"] } = {},
+  hooks: { onStderr?: (s: string) => void; onClose?: () => void; timeoutMs?: number; exec?: Context["exec"]; fetch?: Context["fetch"]; oauth?: McpOAuth; signal?: AbortSignal } = {},
 ): Promise<Opened> {
   if (spec.kind === "command") {
     if (!spec.command) throw new TextError(T("commande manquante", "missing command"));
@@ -172,18 +175,31 @@ export async function open(
     return { tools: [tool], call: run, close: async () => {} };
   }
   if (spec.auth?.type === "token" && !secret) throw new TextError(T("jeton manquant", "missing token"));
+  if (spec.auth?.type === "oauth" && !hooks.oauth?.connected) throw signInRequired();
   const c = new Client({ name: "floppy", version: "0.1.0" });
   let closing = false;
-  const transport = makeTransport(spec, secret, hooks.onStderr ?? (() => {}), hooks.exec, hooks.fetch);
+  const transport = makeTransport(spec, secret, hooks.onStderr ?? (() => {}), hooks.exec, hooks.fetch, hooks.oauth, hooks.signal);
+  let rejectAbort!: (e: unknown) => void;
+  const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
+  void aborted.catch(() => {});
+  const abort = () => {
+    rejectAbort(new TextError(T("Connexion annulée.", "Connection cancelled.")));
+    closing = true;
+    void transport.close();
+    void c.close().catch(() => {});
+  };
+  hooks.signal?.addEventListener("abort", abort, { once: true });
   c.onclose = () => { if (!closing) hooks.onClose?.(); };
   const ms = hooks.timeoutMs ?? CONNECT_TIMEOUT_MS;
   let timer: NodeJS.Timeout | undefined;
   try {
+    if (hooks.signal?.aborted) throw new TextError(T("Connexion annulée.", "Connection cancelled."));
     // Un serveur qui ne répond pas ne doit pas bloquer : délai, puis le processus est fermé et ce connecteur seul tombe en erreur.
     const work = (async () => { await c.connect(transport); return c.listTools(); })();
     work.catch(() => {});
     const { tools } = await Promise.race([
       work,
+      aborted,
       new Promise<never>((_, ko) => { timer = setTimeout(() => ko(new TextError(T(`pas de réponse après ${Math.round(ms / 1000)} s`, `no answer after ${Math.round(ms / 1000)} s`))), ms); }),
     ]);
     clearTimeout(timer);
@@ -195,18 +211,19 @@ export async function open(
         return { name: t.name, description: t.description ?? "", inputSchema: t.inputSchema as Record<string, unknown>, level, ...(rule ? { rule } : {}) };
       }),
       call: async (name, args, signal) => {
-        const r = await c.callTool({ name, arguments: args }, undefined, signal ? { signal } : {});
+        const r = await c.callTool({ name, arguments: args }, undefined, signal ? { signal } : {}).catch((e: unknown) => { throw spec.auth?.type === "oauth" ? oauthError(e) : e; });
         const content = (r.content ?? []) as { type: string; text?: string }[];
         const text = content.map((x) => (x.type === "text" ? x.text : `[${x.type}]`)).join("\n");
         return { status: r.isError ? "failed" : "done", text, raw: r.content };
       },
-      close: async () => { closing = true; await c.close().catch(() => {}); },
+      close: async () => { closing = true; hooks.signal?.removeEventListener("abort", abort); await c.close().catch(() => {}); },
     };
   } catch (e) {
     clearTimeout(timer);
     closing = true;
+    hooks.signal?.removeEventListener("abort", abort);
     await Promise.allSettled([c.close(), transport.close()]);
-    throw e;
+    throw spec.auth?.type === "oauth" ? oauthError(e) : e;
   }
 }
 
@@ -250,7 +267,7 @@ export function secretFor(ctx: Context, id: string, spec: Spec): string | undefi
 /** Un connecteur de la liste. `spec()` et `visible()` sont relus à chaque fois : un changement s'applique à chaud. */
 export function makeConnection(
   ctx: Context, id: string,
-  get: { spec(): Spec; visible(name: string): boolean; onTools(tools: RawTool[]): void; onChange(): void },
+  get: { spec(): Spec; oauth?(): McpOAuth | undefined; visible(name: string): boolean; onTools(tools: RawTool[]): void; onChange(): void },
 ): Connection {
   let state: State = "off";
   let error: Text = "";
@@ -261,6 +278,8 @@ export function makeConnection(
   let visible = 0;
   let stderrTail = "";
   let chain: Promise<unknown> = Promise.resolve();
+  let generation = 0;
+  let pending: AbortController | undefined;
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
     const p = chain.then(fn, fn);
     chain = p.catch(() => {});
@@ -295,11 +314,14 @@ Note : ${note}` : t.description,
     error = "";
     stderrTail = "";
     get.onChange();
+    const attempt = new AbortController();
+    pending = attempt;
+    const gen = generation;
     try {
       const spec = get.spec();
       let o: Opened | undefined;
       o = await open(id, spec, secretFor(ctx, id, spec), {
-        exec: ctx.exec, fetch: ctx.fetch,
+        exec: ctx.exec, fetch: ctx.fetch, oauth: get.oauth?.(), signal: attempt.signal,
         onStderr: (s) => { stderrTail = (stderrTail + s).slice(-2000); },
         onClose: () => {
           if (!o || opened !== o) return;
@@ -314,6 +336,7 @@ Note : ${note}` : t.description,
           get.onChange();
         },
       });
+      if (gen !== generation) { await o.close(); return; }
       opened = o;
       raw = o.tools;
       icon = o.icon;
@@ -325,6 +348,7 @@ Note : ${note}` : t.description,
         never: raw.filter((d) => d.rule === "never").length,
       });
     } catch (e) {
+      if (gen !== generation) return;
       opened = undefined;
       drop();
       state = "error";
@@ -333,6 +357,8 @@ Note : ${note}` : t.description,
       ctx.audit.write({ kind: "mcp.server_failed", server: id, error: tr(error) });
       get.onChange();
       throw e;
+    } finally {
+      if (pending === attempt) pending = undefined;
     }
     get.onChange();
   };
@@ -355,7 +381,7 @@ Note : ${note}` : t.description,
     visibleCount: () => visible,
     icon: () => icon,
     connect: () => serial(doConnect),
-    disconnect: () => serial(doDisconnect),
+    disconnect: () => { generation++; pending?.abort(); drop(); return serial(doDisconnect); },
     refilter: () => { if (state === "on") register(); },
   };
 }

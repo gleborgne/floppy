@@ -5,9 +5,10 @@
 //   l'ajouter, le modifier, l'éteindre, le supprimer et choisir ses outils à chaud (voir connectors.ts).
 // - Ouvre le serveur MCP « Floppy » pour les cerveaux CLI. Fournit le service `mcp` ({ url, token }).
 import { z } from "zod";
-import { definePlugin, Level } from "@floppy/core";
+import { definePlugin, Level, T, TextError } from "@floppy/core";
 import { declareConnectors } from "./connectors.ts";
 import { startFloppyMcp } from "./floppy-mcp.ts";
+import { callbackUrl, OAuthConfig, oauthUrl } from "./oauth-config.ts";
 
 export type { McpEndpoint, ScopedEndpoint, ScopedOptions, ExtraTool } from "@floppy/contracts";
 export { resolveLevel, levelFromConfig } from "./levels.ts";
@@ -23,10 +24,10 @@ const ServerConfig = z.object({
   url: z.string().url().optional(),
   headers: z.record(z.string(), z.string()).default({}),
   /** Jeton Bearer pris via la CLI Azure (`az account get-access-token`). */
-  auth: z.object({
+  auth: z.union([z.object({
     type: z.literal("azcli"),
     resource: z.string().regex(/^https?:\/\/[A-Za-z0-9._:\/-]+$/, "ressource invalide"),
-  }).optional(),
+  }), z.object({ type: z.literal("token") }), OAuthConfig]).optional(),
   /** Nom affiché (défaut : la clé du serveur). */
   label: z.string().optional(),
   /** Note pour le cerveau, ajoutée à la description de chaque outil. */
@@ -67,6 +68,13 @@ export default definePlugin<Config>({
   },
   config: Config,
   async apply(ctx, cfg) {
+    // Validation sémantique ici : les erreurs d'adresse restent des TextError bilingues, y compris en YAML.
+    for (const server of Object.values(cfg.servers)) {
+      if (server.auth?.type !== "oauth") continue;
+      if (!server.url) throw new TextError(T("OAuth demande un serveur MCP distant avec une adresse.", "OAuth requires a remote MCP server with an address."));
+      oauthUrl(server.url);
+      callbackUrl(server.auth.redirectUrl);
+    }
     // Les serveurs de la config sont la base ; la fenêtre des réglages ajoute, modifie, éteint et supprime à chaud.
     const base = Object.fromEntries(Object.entries(cfg.servers).map(([k, v]) => [k, v as Record<string, unknown>]));
     const connectors = declareConnectors(ctx, base);
