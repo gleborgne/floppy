@@ -19,6 +19,7 @@ export interface AgentService {
 /** Faits observés, indépendants de l'outil qui suit les agents. Aucun texte n'est inventé par le consommateur. */
 export interface AgentTrackingRecord {
   id: string;
+  source?: string;
   project: string;
   label: string;
   workspaceLabel?: string;
@@ -65,6 +66,7 @@ export interface AgentTrackingSnapshot {
     coverage: "full" | "partial" | "outage" | "unknown";
   };
   diagnostics?: AgentTrackingDiagnostic[];
+  sources?: { id: string; label: string; connection: AgentTrackingSnapshot["connection"] }[];
 }
 
 /** Le fournisseur conserve les observations ; une lecture ne commande jamais un agent. */

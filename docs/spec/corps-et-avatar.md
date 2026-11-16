@@ -64,6 +64,20 @@ Testé (`plugins/conversation/default/test/conversation.test.ts`) : une question
 
 ## Le protocole noyau ↔ corps (v0)
 
+### Silence pendant le verrouillage du bureau
+
+L'application suit `powerMonitor` (`lock-screen` / `unlock-screen`) et lit l'état initial
+avec `getSystemIdleState`. Quand la session est verrouillée, le transport `body-electron`
+jette les blocs audio sortants et envoie `speech.mute` (`on: true`) à l'avatar : le lecteur
+arrête immédiatement les sons déjà programmés et ignore les suivants. Le déverrouillage
+autorise les nouveaux sons, sans rejouer ceux supprimés. Le texte reste disponible, les
+autres corps gardent leur sortie vocale et la mise en veille manuelle ne change pas.
+Ce blocage de la sortie couvre le TTS et les voix Live ; la génération peut continuer.
+L'état accompagne chaque nouveau port (rechargement de la fenêtre, relance du noyau ou
+du plugin), même si Floppy démarre alors que la session est déjà verrouillée.
+
+### Messages
+
 Mêmes messages sur les 2 transports : `MessagePort` (avatar, dans l'app) et WebSocket `127.0.0.1` avec jeton (autres corps). Types : `assistant\packages\protocol\src\index.ts`.
 
 | Sens | Message | Rôle |
@@ -80,6 +94,7 @@ Mêmes messages sur les 2 transports : `MessagePort` (avatar, dans l'app) et Web
 | noyau → corps | `transcript`, `reply.delta`, `reply.done` | texte de la bulle |
 | noyau → corps | binaire | voix : 4 octets (taux) + PCM int16 |
 | noyau → corps | `interrupt` | vider la file audio |
+| noyau → corps | `speech.mute` (`on`) | bloquer la sortie vocale et vider la file ; autoriser les nouveaux sons avec `on: false` |
 | noyau → corps | `duck` (`on`) | suspendre la lecture du bureau (on) ou la reprendre (off), sans perdre les mots ; `interrupt` vide la file et retire la suspension |
 | noyau → corps | `approval.request`, `approval.closed` | carte d'accord ; `origin` : corps d'origine du tour (un corps distant, comme Telegram, ne montre que les siennes) |
 | noyau → corps | `choice.request`, `choice.closed` | liste d'options à choisir (titre, options, `ttl_s`) ; fermeture (`picked` si choisi) |

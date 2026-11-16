@@ -4,6 +4,40 @@ import { asPort, fakePort, mountApp } from "./app-harness.ts";
 
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+it("le verrouillage coupe la file, rejette les nouveaux sons et ne les rejoue pas au déverrouillage", async () => {
+  vi.useFakeTimers();
+  const start = vi.fn(), stop = vi.fn();
+  const clock = { currentTime: 0, sampleRate: 48000, destination: {}, resume: vi.fn(async () => {}),
+    createAnalyser: () => ({ connect() {}, getFloatTimeDomainData(buf: Float32Array) { buf.fill(0); }, getFloatFrequencyData(buf: Float32Array) { buf.fill(-Infinity); } }),
+    createGain: () => ({ connect() {}, gain: { setTargetAtTime() {} } }),
+    createBuffer: (_channels: number, n: number, rate: number) => ({ duration: n / rate, getChannelData: () => new Float32Array(n) }),
+    createBufferSource: () => ({ connect() {}, start, stop }),
+  };
+  vi.stubGlobal("AudioContext", function () { return clock; });
+  const { app, input, avatar } = await mountApp();
+  const port = fakePort(); app.protocol.connect(asPort(port));
+  const chunk = new ArrayBuffer(204); new DataView(chunk).setUint32(0, 100, true);
+  app.playback.playChunk(chunk); app.playback.playChunk(chunk);
+  expect(start).toHaveBeenCalledTimes(2);
+  input({ type: "speech.mute", on: true });
+  expect(stop).toHaveBeenCalledTimes(2);
+  expect(port.postMessage).toHaveBeenLastCalledWith({ j: { type: "playback", playing: false } });
+  app.playback.playChunk(chunk);
+  input({ type: "interrupt" });
+  input({ type: "emotion", emotion: "angry", nextAudio: "locked" });
+  input({ type: "speech.gesture", intent: "playful", intensity: 1, nextAudio: "locked" });
+  app.playback.playChunk(chunk);
+  expect(start).toHaveBeenCalledTimes(2);
+  input({ type: "speech.mute", on: false });
+  expect(start).toHaveBeenCalledTimes(2);
+  app.playback.playChunk(chunk);
+  expect(start).toHaveBeenCalledTimes(3);
+  expect(start).toHaveBeenLastCalledWith(0.04);
+  clock.currentTime = 0.05; vi.advanceTimersByTime(33);
+  expect(avatar.setEmotion.mock.calls.some(args => args[0] === "angry")).toBe(false);
+  expect(avatar.setSpeechGesture.mock.calls.some(args => args[0] === "playful")).toBe(false);
+});
+
 it("le vrai lecteur synchronise les expressions puis les efface à la coupure", async () => {
   vi.useFakeTimers();
   const starts: number[] = [];

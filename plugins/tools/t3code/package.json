@@ -1,0 +1,16 @@
+{
+  "name": "@floppy/plugin-t3code",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "floppy": { "plugin": true },
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@floppy/core": "0.1.0",
+    "@floppy/contracts": "0.1.0",
+    "@floppy/toolkit": "0.1.0",
+    "ws": "8.22.1",
+    "zod": "4.6.7"
+  }
+}

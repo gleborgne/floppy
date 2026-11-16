@@ -58,7 +58,8 @@ it("suit le cycle facultatif du noyau sans fournisseur ni vue perimee", async ()
     const oldReads = vi.mocked(f.providers[0]!.snapshot).mock.calls.length;
     f.notifications[0]!();
     expect(f.providers[0]!.snapshot).toHaveBeenCalledTimes(oldReads);
-    expect(f.unsubscribe).toHaveBeenCalledOnce(); expect(f.windows[1].close).toHaveBeenCalledOnce();
+    // Tous les abonnements transitoires de la réconciliation sont libérés, sauf celui de la source courante.
+    expect(f.unsubscribe).toHaveBeenCalledTimes(f.notifications.length - 1); expect(f.windows[1].close).toHaveBeenCalledOnce();
     expect(await f.manager.action(e, "refresh")).toEqual({ ok: false });
     f.parent.emit("message", { data: { type: "desktop.request", ...firstRegistration, action: "refresh", reqId: 123 } });
     await Promise.resolve(); expect(f.providers[0]!.refresh).toHaveBeenCalledOnce();
@@ -68,7 +69,7 @@ it("suit le cycle facultatif du noyau sans fournisseur ni vue perimee", async ()
     expect(f.providers[1]!.refresh).toHaveBeenCalledOnce();
     expect(f.manager.get({ sender: f.windows[2].webContents })?.snapshot).toMatchObject({ at: 1 });
     await f.kernel.applyConfig({ plugins: [{ ...display, disabled: true }, source] });
-    expect(f.manager.menu("avatar")).toHaveLength(0); expect(f.unsubscribe).toHaveBeenCalledTimes(2);
+    expect(f.manager.menu("avatar")).toHaveLength(0); expect(f.unsubscribe).toHaveBeenCalledTimes(f.notifications.length);
     await f.kernel.applyConfig({ plugins: [display, source] }); expect(f.manager.menu("avatar")).toHaveLength(1);
     await f.kernel.applyConfig({ plugins: [display] });
     expect(f.manager.menu("avatar")).toHaveLength(1); expect(f.kernel.status()[0]?.state).toBe("active");

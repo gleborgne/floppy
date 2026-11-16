@@ -1,7 +1,7 @@
 // Cycle de vie du noyau : lancé comme utilityProcess, surveillé, relancé avec une attente qui grandit ; son journal ;
 // les demandes de l'app au noyau (réponse attendue) ; le MessagePort entre l'avatar et le noyau.
 // Propriétaire du processus du noyau, de son journal, de ses pannes récentes et des demandes en attente.
-import { utilityProcess, MessageChannelMain } from "electron";
+import { utilityProcess, MessageChannelMain, powerMonitor } from "electron";
 import type { UtilityProcess, BrowserWindow } from "electron";
 import { createWriteStream, mkdirSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";
 import type { WriteStream } from "node:fs";
@@ -70,6 +70,8 @@ export function createKernelProcess(deps: KernelProcessDeps): KernelProcess {
   let crashes: number[] = [];               // heures des dernières pannes du noyau (relance avec une attente qui grandit)
   let restarting = false;         // relance demandée (menu, réglage) : pas une panne
   let bootFailure: Say | null = null;         // raison d'un démarrage impossible, envoyée par le noyau avant de s'arrêter
+  let screenLocked = false;
+  let watchingLock = false;
   const pending = new Map<number, Reply>();      // reqId → résolution de la réponse du noyau
 
   // ------------------------------------------------------------------ journal du noyau
@@ -112,6 +114,16 @@ export function createKernelProcess(deps: KernelProcessDeps): KernelProcess {
 
   // ------------------------------------------------------------------ noyau
   function startKernel() {
+    if (!watchingLock) {
+      watchingLock = true;
+      screenLocked = powerMonitor.getSystemIdleState(1) === "locked";
+      const setLocked = (locked: boolean) => {
+        screenLocked = locked;
+        if (!deps.quitting()) kernel?.postMessage({ type: "session-lock", locked });
+      };
+      powerMonitor.on("lock-screen", () => setLocked(true));
+      powerMonitor.on("unlock-screen", () => setLocked(false));
+    }
     kernelWantsPort = false;
     problems.clear();
     // La raison du dernier démarrage raté reste visible jusqu'à un démarrage réussi (kernel.ready).
@@ -174,7 +186,7 @@ export function createKernelProcess(deps: KernelProcessDeps): KernelProcess {
     if (!kernel || !kernelWantsPort || !win || !winReady) return;
     if (currentPorts) { try { currentPorts.port1.close(); } catch { /* déjà fermé */ } }
     currentPorts = new MessageChannelMain();
-    kernel.postMessage({ type: "body-port" }, [currentPorts.port1]);
+    kernel.postMessage({ type: "body-port", locked: screenLocked }, [currentPorts.port1]);
     win.webContents.postMessage("body-port", null, [currentPorts.port2]);
   }
 

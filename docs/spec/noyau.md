@@ -197,6 +197,8 @@ flowchart LR
   p_stt_sherpa["stt-sherpa"]
   p_stt_sherpa --> s_vad
   p_stt_sherpa --> s_stt
+  p_t3code["t3code"]
+  p_t3code --> s_agentTracking
   s_task -.-> p_noyau
   s_documents -.-> p_noyau
   s_llm -. "type" .- s_brain
@@ -209,7 +211,7 @@ Sans service (outils seuls) : `browser`, `calc`, `inbox`.
 | Service | Contrat | Ce qu'il fait | Fournisseurs | Utilisé par |
 |---|---|---|---|---|
 | `agent` | `AgentService` (`packages/contracts/src/agents.ts`) | — | `brain-claude-cli`, `brain-codex-cli`, `brain-agy-cli`, `agent-opencode`, `agent-pi`, `agent-omp`, `agent-hermes`, `agent-copilot`, `agent-cursor`, `agent-aider` | `agent-sessions` (facultatif), `agent-jobs` (facultatif) |
-| `agentTracking` | `AgentTrackingService` (`packages/contracts/src/agents.ts`) | Le fournisseur conserve les observations ; une lecture ne commande jamais un agent | `orca` | `display-agent-tracking` (facultatif) |
+| `agentTracking` | `AgentTrackingService` (`packages/contracts/src/agents.ts`) | Le fournisseur conserve les observations ; une lecture ne commande jamais un agent | `orca`, `t3code` | `display-agent-tracking` (facultatif) |
 | `avatars` | `AvatarRegistry` (`packages/contracts/src/body.ts`) | Les avatars de l'app de bureau | `body-electron` | `avatar-tv` (facultatif), `avatar-pixel` (facultatif), `avatar-swarm` (facultatif), `avatar-gyre` (facultatif), `avatar-droplet` (facultatif), `avatar-neon-scope` (facultatif), `avatar-iris` (facultatif), `avatar-pixelcat` (facultatif) |
 | `body` | `BodyHub` (`packages/contracts/src/body.ts`) | Le hub des corps (fenêtre, page web, robot) | `body-hub` | `body-ws`, `body-electron`, `body-reachy`, `body-telegram`, `conversation`, `websearch` (facultatif), `documents` (facultatif) |
 | `brain` | `BrainService` (`packages/contracts/src/brain.ts`) | Un cerveau qui mène un tour | `brain-aisdk`, `brain-claude-cli` | `conversation` (facultatif) |
@@ -289,6 +291,7 @@ Le `ctx` est la seule porte vers le noyau :
 | Méthode | Rôle |
 |---|---|
 | `provide`, `get`, `maybe` | fournir un service, lire un service déclaré (refus sinon). Le nom est vérifié par le compilateur (voir « Noms vérifiés ») : `ctx.get("ttts")` ne compile pas |
+| `all` | énumérer tous les fournisseurs actifs d'un service déclaré (`id`, `label`, `service`), sans lancer de fournisseur paresseux ni emprunter d'offre. Les choix de `get` et `maybe` restent inchangés ; `service.changed` permet de renouveler cette liste |
 | `use(service)` | pendant `apply` : demander un service déclaré ; le démarre s'il est en veille (`lazy`). Ne pas l'appeler = ne pas en avoir besoin |
 | `slot(id)` | pendant `apply` : service de l'élément choisi pour un slot du manifeste ; son fork démarre à la demande. `undefined` : « aucun », ou élément indisponible |
 | `offer(service, { items, max?, start })` | offrir un service élément par élément. `start(f, item)` tourne dans un **fork** (son propre `ctx`, ses effets) et doit appeler `f.provide` |

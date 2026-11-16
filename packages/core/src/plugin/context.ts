@@ -247,6 +247,8 @@ export interface Context {
   /** Service déclaré dans inject (toujours là) ou optional (peut être undefined). */
   get<K extends keyof Services & string>(name: K): Services[K];
   maybe<K extends keyof Services & string>(name: K): Services[K] | undefined;
+  /** Fournisseurs actifs d'un service déclaré, sans en démarrer ni choisir un. Les forks et plugins lazy sont exclus. */
+  all<K extends keyof Services & string>(name: K): { id: string; label: Text; service: Services[K] }[];
 
   effect(dispose: Disposer): () => Promise<void>;
   on<K extends keyof CoreEvents & string>(event: K, fn: (payload: CoreEvents[K]) => void): void;

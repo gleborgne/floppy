@@ -10,7 +10,7 @@ export function boundedTracking(value: AgentTrackingSnapshot): AgentTrackingSnap
     at: at(value.at),
     connection: { state: value.connection.state, coverage: value.agents.length > 200 && value.connection.coverage === "full" ? "partial" : value.connection.coverage, lastSyncAt: value.connection.lastSyncAt === undefined ? undefined : at(value.connection.lastSyncAt) },
     agents: value.agents.slice(0, 200).map((a) => ({
-      id: text(a.id, 300) ?? "", project: text(a.project, 200) ?? "", label: text(a.label, 200) ?? "", workspaceLabel: text(a.workspaceLabel, 200),
+      id: text(a.id, 300) ?? "", source: text(a.source, 200), project: text(a.project, 200) ?? "", label: text(a.label, 200) ?? "", workspaceLabel: text(a.workspaceLabel, 200),
       activity: a.activity, outcome: a.outcome, presence: a.presence, observedAt: at(a.observedAt), lastSeenAt: at(a.lastSeenAt),
       mission: text(a.mission), details: text(a.details), progress: text(a.progress), waitingReason: text(a.waitingReason), declaredResult: text(a.declaredResult), lastAction: text(a.lastAction),
     })),

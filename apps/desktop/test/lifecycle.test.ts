@@ -14,8 +14,9 @@ import * as ui from '../src/ui.ts';
 import { createDesktopContributions } from '../src/desktop-contributions.ts';
 
 // Le vrai processus principal, dans un bac sans Electron ni processus/fichiers réels.
-function desktop(argv: string[] = []) {
+function desktop(argv: string[] = [], idleState = 'active') {
   const events = new EventEmitter();
+  const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleState: () => idleState });
   // Un nouveau processus du noyau à chaque lancement (comme utilityProcess.fork) ; `child` est le dernier.
   const forked: (EventEmitter & { postMessage: ReturnType<typeof vi.fn>; kill: ReturnType<typeof vi.fn> })[] = [];
   const fork = () => { const c = Object.assign(new EventEmitter(), { postMessage: vi.fn(), kill: vi.fn() }); forked.push(c); return c; };
@@ -55,10 +56,29 @@ function desktop(argv: string[] = []) {
   const popup = vi.fn();
   const menu = { buildFromTemplate: vi.fn(() => ({ popup })) };
   context.Menu = menu;
+  context.powerMonitor = powerMonitor;
   context.globalShortcut = shortcut;
   runInNewContext(source+';globalThis.api={contributions,openAvatarMenu:()=>avatar.openAvatarMenu(),applyDisplay:(s)=>avatar.applyDisplay(s),startKernel:()=>kernelProcess.start(),restartDelay,setLang:(l)=>windows.setLang(l),chat,applyShortcuts:(s)=>voice.applyShortcuts(s),cleanDocList,problems:()=>tray.problems,createWindow:()=>avatar.createWindow(),pending:()=>kernelProcess.pending};',context);
-  return { api:context.api,menu,popup,events,get child(){ return forked.at(-1)!; },forked,app,clipboard,chatWindow,avatarWindow,avatarBounds,shell,workArea,shortcut,windows:context.safeWindow,front:context.bringToFront,env:context.process.env as Record<string,string>,timers:context.setTimeout as ReturnType<typeof vi.fn> };
+  return { api:context.api,menu,popup,events,powerMonitor,get child(){ return forked.at(-1)!; },forked,app,clipboard,chatWindow,avatarWindow,avatarBounds,shell,workArea,shortcut,windows:context.safeWindow,front:context.bringToFront,env:context.process.env as Record<string,string>,timers:context.setTimeout as ReturnType<typeof vi.fn> };
 }
+
+it("transmet le verrouillage et le rétablit au chargement de l'avatar et après relance du noyau", () => {
+  const d = desktop([], 'locked');
+  connectAvatar(d);
+  expect(d.child.postMessage).toHaveBeenCalledWith({ type: 'body-port', locked: true }, expect.anything());
+  d.powerMonitor.emit('unlock-screen');
+  expect(d.child.postMessage).toHaveBeenLastCalledWith({ type: 'session-lock', locked: false });
+  d.powerMonitor.emit('lock-screen');
+  expect(d.child.postMessage).toHaveBeenLastCalledWith({ type: 'session-lock', locked: true });
+  d.child.emit('exit', 1);
+  d.api.startKernel();
+  d.child.emit('message', { type: 'need-body-port' });
+  expect(d.child.postMessage).toHaveBeenLastCalledWith({ type: 'body-port', locked: true }, expect.anything());
+  expect(d.powerMonitor.listenerCount('lock-screen')).toBe(1);
+  d.powerMonitor.emit('unlock-screen');
+  d.avatarWindow.webContents.emit('did-finish-load');
+  expect(d.child.postMessage).toHaveBeenLastCalledWith({ type: 'body-port', locked: false }, expect.anything());
+});
 
 it("garde une seule entrée Réglages au boot, sans corps et après panne", () => {
   const d = desktop();

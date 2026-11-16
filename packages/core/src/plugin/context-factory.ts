@@ -218,6 +218,13 @@ export function makeContext(k: KernelInternals, e: Entry, scope: EffectScope, pe
       return v as never;
     },
     maybe(name) { return read(name) as never; },
+    all(name) {
+      if (!allowed.has(name)) throw new Error(`${e.cfg.id} : service ${name} non déclaré dans inject/optional`);
+      if (scope.isClosed) return [];
+      return [...kernel.entries.values()]
+        .filter(x => x.state === "active" && !x.fork && !x.def?.manifest.lazy && x.provided.has(name))
+        .map(x => ({ id: x.cfg.id, label: x.def?.manifest.addable?.label ?? x.cfg.id, service: x.provided.get(name) as never }));
+    },
     async use(name) {
       if (e.state !== "starting" || scope.isClosed) throw new Error(`${e.cfg.id} : ctx.use(${name}) se fait pendant apply`);
       // Un fork peut demander tout service ; une entrée seulement ceux de son manifeste (transparence des besoins).

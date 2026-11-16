@@ -1,6 +1,7 @@
-import { definePlugin, T } from "@floppy/core";
+import { definePlugin, T, tr } from "@floppy/core";
 import { registerDesktop } from "@floppy/toolkit";
-import { watchTracking, emptyTracking } from "./tracking-source.ts";
+import { emptyTracking } from "./tracking-source.ts";
+import { watchTrackingSources } from "./tracking-sources.ts";
 
 export default definePlugin({
   manifest: {
@@ -13,7 +14,7 @@ export default definePlugin({
     if (!ctx.host) { ctx.items.status(T("inactif : pas d'affichage", "inactive: no display"), "warn"); return; }
     let snapshot = emptyTracking();
     let notify: (() => void) | undefined;
-    const relay = watchTracking({ service: () => ctx.maybe("agentTracking"), changed: (fn) => {
+    const relay = watchTrackingSources({ sources: () => ctx.all("agentTracking").map(s => ({ ...s, label: tr(s.label, ctx.uiLang()) })), changed: (fn) => {
       let active = true;
       ctx.on("service.changed", ({ name }) => { if (active) fn(name); });
       return () => { active = false; };

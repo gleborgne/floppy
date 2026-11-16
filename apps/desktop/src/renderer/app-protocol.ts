@@ -95,6 +95,7 @@ export function createProtocol(deps: ProtocolDeps) {
   function onMessage(m: KernelMsg): void {
     if (CHAT_RELAYED.has(m.type) && (m.type !== "transcript" || m.final)) host?.chat?.(m);
     switch (m.type) {
+      case "speech.mute": playback.setMuted(m.on); break;
       case "welcome":
         if (typeof m.assistant?.language === "string") texts.setAssistantLang(m.assistant.language.slice(0, 2).toLowerCase());
         mic.start();

@@ -16,6 +16,9 @@ button:disabled { opacity: .55; cursor: wait; }
 .source { display: flex; flex-direction: column; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); gap: 4px; color: var(--muted); font-size: 12.5px; }
 .source strong { color: var(--ink); font-size: 14px; }
 .source.offline strong, .source.stale strong { color: var(--warn); }
+.sources { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.source-status { padding: 6px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--muted); font-size: 12.5px; }
+.source-status.offline, .source-status.stale { color: var(--warn); }
 .filters { display: flex; gap: 8px; margin: 16px 0 22px; }
 input, select { min-width: 0; border: 1px solid var(--edge); background: var(--field-well); border-radius: 9px; padding: 8px 10px; height: 36px; }
 input { flex: 1; }

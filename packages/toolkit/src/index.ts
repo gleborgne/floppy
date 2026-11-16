@@ -7,3 +7,4 @@ export { EmotionTagFilter, filterEvents, emotionTagPrompt, PROMPT_EMOTIONS_EN, t
 export { speechInstructions, speechStyle, liveDeliveryInstructions, emotionNote } from "./speech-delivery.ts";
 export { defineAvatar, readAvatarDir } from "./avatars.ts";
 export { registerDesktop } from "./desktop.ts";
+export { createAgentReferences, type AgentReference, type ReferenceFailure, type ReferenceDiagnostic } from "./agent-references.ts";

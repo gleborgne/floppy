@@ -15,6 +15,11 @@ app.whenReady().then(async () => {
     row("c", "Alex · Tests", "Fabrikam", { activity: "finished", outcome: "success", declaredResult: "Les tests ciblés passent." }),
     row("d", "Sam · Documentation", "Fabrikam", { observedAt: now - 180000, presence: "unknown", lastAction: "Relecture du guide" }),
   ], events: [{ eventId: "e1", agentId: "a", at: now, kind: "progress", summary: "Tests de sélection ajoutés" }] } };
+  data.snapshot.sources = [
+    { id: "orca", label: "Orca", connection: { state: "connected", coverage: "full", lastSyncAt: now } },
+    { id: "t3code", label: "T3 Code", connection: { state: "offline", coverage: "outage" } },
+  ];
+  data.snapshot.agents.forEach((agent, i) => { agent.source = i % 2 ? "T3 Code" : "Orca"; });
   const preload = join(scratch, "tracking-preload.cjs");
   writeFileSync(preload, `const {contextBridge}=require('electron');const data=${JSON.stringify(data)};contextBridge.exposeInMainWorld('floppyDesktop',{get:async()=>data,action:async()=>({ok:true}),onUpdate:()=>()=>{}});`);
   const win = new BrowserWindow({ width: 760, height: 700, useContentSize: true, show: false, paintWhenInitiallyHidden: true,

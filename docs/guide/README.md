@@ -9,4 +9,5 @@ Des pas-à-pas pour régler Floppy. Pour savoir comment Floppy est construit, vo
 | [Connecter un serveur MCP avec OAuth](mcp-oauth.md) ([English](mcp-oauth.en.md)) | Client préenregistré, connexion dans le navigateur, renouvellement, déconnexion ; exemples Slack et Google |
 | [Écrire un plugin, le déboguer, le publier](plugins/README.md) ([English](plugins/README.en.md)) | Gabarit, mode debug, contrôles, installation d'un plugin tiers avec revue par un agent IA |
 | [Suivre ses agents Orca](orca.md) | Fenêtre Agents, noms et résumés individuels, références de conversation, historique et envois suivis |
+| [Suivre ses agents T3 Code](t3code.md) ([English](t3code.en.md)) | Notifications immédiates, plusieurs projets, consignes après accord, suivi simultané avec Orca |
 | [Recevoir les résultats sur Telegram ou par mail](notifications.md) | Créer un bot Telegram et un canal sûr, régler Gmail, choisir quoi envoyer |

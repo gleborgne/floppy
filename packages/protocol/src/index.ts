@@ -127,6 +127,8 @@ export type BodyToKernel =
 
 // ------------------------------------------------------------------ Noyau -> corps
 export type KernelToBody =
+  /** Sortie vocale bloquée par l'hôte : vider la lecture et ignorer l'audio jusqu'à on: false. */
+  | { type: "speech.mute"; on: boolean }
   | { type: "welcome"; protocol: number; assistant: { name: string; language: string } }
   | { type: "state"; state: BodyState }
   /** intensity : voir parseEmotionTag (1 sans valeur). ms : durée, puis retour à l'humeur. */

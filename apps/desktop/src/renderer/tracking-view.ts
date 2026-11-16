@@ -69,6 +69,7 @@ export function startTracking(root: HTMLElement, api: TrackingViewSource): () =>
     return lang === "fr" ? `${t("ago")} ${v}` : `${v} ${t("ago")}`;
   };
   const old = (a: TrackingRecord) => !a.observedAt || Date.now() - a.observedAt > STALE_MS;
+  const connectionState = (c: TrackingSnapshot["connection"]) => c.state === "connected" && (!c.lastSyncAt || Date.now() - c.lastSyncAt > STALE_MS) ? "stale" : c.state;
   const group = (a: TrackingRecord): "attention" | "running" | "recent" =>
     old(a) || a.presence !== "live" || ["waiting", "unknown", "idle"].includes(a.activity) || ["failure", "interruption", "unconfirmed"].includes(a.outcome)
       ? "attention" : a.activity === "finished" ? "recent" : "running";
@@ -85,9 +86,9 @@ export function startTracking(root: HTMLElement, api: TrackingViewSource): () =>
     const activeRow = [...rowNodes].find(([, el]) => el === document.activeElement)?.[0];
     document.documentElement.lang = lang; document.title = t("title");
     const filtered = data.agents.filter((a) => (!project || a.project === project) &&
-      `${a.label} ${a.project} ${a.workspaceLabel ?? ""}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
+      `${a.label} ${a.project} ${a.source ?? ""} ${a.workspaceLabel ?? ""}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
     const a = data.agents.find((a) => a.id === selected);
-    const state = data.connection.state === "connected" && (!data.connection.lastSyncAt || Date.now() - data.connection.lastSyncAt > STALE_MS) ? "stale" : data.connection.state;
+    const state = connectionState(data.connection);
     const connectionKey = state as Key;
     const coverageKey = data.connection.coverage === "unknown" ? "unknownCoverage" : data.connection.coverage;
     const row = (a: TrackingRecord) => h("button", {
@@ -101,7 +102,7 @@ export function startTracking(root: HTMLElement, api: TrackingViewSource): () =>
         if (next >= 0 && rows[next]) { e.preventDefault(); rows[next]!.focus(); }
       },
     }, h("span", { class: "row-head" }, h("strong", { text: plain(a.label) }), h("span", { class: `chip ${group(a) === "attention" ? "warn" : ""}`, text: t(a.activity) })),
-    h("span", { class: "project", text: `${plain(a.project)}${a.workspaceLabel ? ` · ${plain(a.workspaceLabel)}` : ""}` }),
+    h("span", { class: "project", text: `${a.source ? `${plain(a.source)} · ` : ""}${plain(a.project)}${a.workspaceLabel ? ` · ${plain(a.workspaceLabel)}` : ""}` }),
     h("span", { class: "preview", text: plain(a.waitingReason ?? a.progress ?? a.lastAction ?? a.declaredResult) }),
     a.outcome !== "unknown" && h("span", { class: "outcome", text: t(a.outcome) }),
     h("span", { class: "freshness", text: `${t(a.presence)} · ${t(old(a) ? "staleRow" : "freshRow")} · ${age(a.observedAt)}` }));
@@ -110,6 +111,11 @@ export function startTracking(root: HTMLElement, api: TrackingViewSource): () =>
       h("header", null, h("h1", { text: t("title") }), h("button", { type: "button", class: "refresh", disabled: busy, onclick: refresh, text: t(busy ? "refreshing" : "refresh") })),
       h("div", { class: `source ${state}`, role: "status" }, h("strong", { text: `${t("connection")} · ${t(connectionKey)}` }),
         h("span", { text: t(coverageKey) }), h("span", { text: `${t("sync")} : ${age(data.connection.lastSyncAt)}` })),
+      !!data.sources?.length && h("div", { class: "sources" }, data.sources.map(s => h("span", {
+        key: s.id, class: `source-status ${connectionState(s.connection)}`, role: "status",
+        title: t(s.connection.coverage === "unknown" ? "unknownCoverage" : s.connection.coverage),
+        text: `${plain(s.label)} · ${t(connectionState(s.connection))}`,
+      }))),
       failed && h("p", { class: "error", role: "alert", text: t("refreshError") }),
       h("div", { class: "filters" },
         h("input", { type: "search", value: search, placeholder: t("search"), "aria-label": t("search"), oninput: (e) => { search = e.currentTarget.value.slice(0, 200); render(); } }),
@@ -126,7 +132,7 @@ export function startTracking(root: HTMLElement, api: TrackingViewSource): () =>
           const id = selected; selected = undefined; render();
           if (id) rowNodes.get(id)?.focus();
         }, text: t("close") })),
-        h("p", { class: "project", text: `${plain(a.project)}${a.workspaceLabel ? ` · ${plain(a.workspaceLabel)}` : ""}` }),
+        h("p", { class: "project", text: `${a.source ? `${plain(a.source)} · ` : ""}${plain(a.project)}${a.workspaceLabel ? ` · ${plain(a.workspaceLabel)}` : ""}` }),
         h("dl", null, fact("mission", a.mission), fact("details", a.details), fact("progress", a.progress), fact("waitingReason", a.waitingReason),
           fact("declaredResult", a.declaredResult), fact("lastAction", a.lastAction), fact("outcome", t(a.outcome)), fact("presence", t(a.presence)),
           fact("observed", age(a.observedAt)), fact("seen", age(a.lastSeenAt))),

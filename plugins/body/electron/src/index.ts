@@ -45,14 +45,17 @@ export function toFloat32(a: unknown): Float32Array {
 }
 
 /** Messages sur le port : { j: <json du protocole> } ou { a: <audio> }. */
-export function portTransport(port: PortMain): BodyTransport {
+export function portTransport(port: PortMain, locked = false): BodyTransport & { setLocked(on: boolean): void } {
   let seen = false;
   const onMsg: ((m: BodyToKernel) => void)[] = [];
   const onAudio: ((f: Float32Array) => void)[] = [];
   const onClose: (() => void)[] = [];
   port.on("message", (e) => {
     const d = e.data as { j?: BodyToKernel; a?: Float32Array | ArrayBuffer };
-    if (d?.j) for (const fn of onMsg) fn(d.j);
+    if (d?.j) {
+      if (d.j.type === "hello") port.postMessage({ j: { type: "speech.mute", on: locked } });
+      for (const fn of onMsg) fn(d.j);
+    }
     else if (d?.a) {
       const f = toFloat32(d.a);
       if (!seen) { seen = true; console.log(`[bodyel] 1re trame audio : ${Object.prototype.toString.call(d.a)} ${(d.a as ArrayBufferView).byteLength ?? (d.a as ArrayBuffer).byteLength} octets → ${f.length} échantillons`); }
@@ -63,7 +66,8 @@ export function portTransport(port: PortMain): BodyTransport {
   port.start();
   return {
     send: (m: KernelToBody) => port.postMessage({ j: m }),
-    sendAudio: (data) => port.postMessage({ a: data }),
+    sendAudio: (data) => { if (!locked) port.postMessage({ a: data }); },
+    setLocked: (on) => { locked = on; port.postMessage({ j: { type: "speech.mute", on } }); },
     onMessage: (fn) => { onMsg.push(fn); },
     onAudio: (fn) => { onAudio.push(fn); },
     onClose: (fn) => { onClose.push(fn); },
@@ -332,21 +336,27 @@ export default definePlugin<Config>({
       },
     });
     pushDisplay();
-    const ports = new Set<PortMain>();
+    const transports = new Map<PortMain, ReturnType<typeof portTransport>>();
     const onMessage = (e: { data: unknown; ports: PortMain[] }) => {
-      if ((e.data as { type?: string })?.type !== "body-port" || !e.ports[0]) return;
+      const m = e.data as { type?: string; locked?: boolean };
+      if (m?.type === "session-lock" && typeof m.locked === "boolean") {
+        for (const transport of transports.values()) transport.setLocked(m.locked);
+        return;
+      }
+      if (m?.type !== "body-port" || !e.ports?.[0]) return;
       const port = e.ports[0];
-      ports.add(port);
-      port.on("close", () => ports.delete(port));
+      port.on("close", () => transports.delete(port));
       // Corps de l'app : identité fixée ici, pas par le hello du renderer.
-      hub.attach(portTransport(port), { id: "avatar", name: "Avatar (bureau)", managed: false });
+      const transport = portTransport(port, m.locked === true);
+      transports.set(port, transport);
+      hub.attach(transport, { id: "avatar", name: "Avatar (bureau)", managed: false });
     };
     parent.on("message", onMessage);
     // Demande un port au processus principal (utile après un redémarrage de ce plugin).
     parent.postMessage({ type: "need-body-port" });
     ctx.effect(() => {
       (parent.off ?? parent.removeListener)?.call(parent, "message", onMessage);
-      for (const p of ports) p.close();
+      for (const p of transports.keys()) p.close();
     });
   },
 });

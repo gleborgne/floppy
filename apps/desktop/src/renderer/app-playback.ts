@@ -20,6 +20,7 @@ export function createPlayback(deps: PlaybackDeps) {
   const expressions = new SpeechExpressions();
   const speechGestures = new SpeechExpressions<{ intent: SpeechGesture; intensity: number }>();
   let speechPaused = false;
+  let muted = false;
   const play: { ctx: AudioContext | null; head: number; sources: Set<AudioBufferSourceNode>; analyser: AnalyserNode | null; gain: GainNode | null; playing: boolean } = { ctx: null, head: 0, sources: new Set(), analyser: null, gain: null, playing: false };
   /** Contexte audio de lecture, créé au premier morceau de voix. */
   function ensurePlay(): { ctx: AudioContext; analyser: AnalyserNode } {
@@ -39,6 +40,7 @@ export function createPlayback(deps: PlaybackDeps) {
     return { ctx, analyser };
   }
   function playChunk(buf: ArrayBuffer): void {
+    if (muted) return;
     const { ctx, analyser } = ensurePlay();
     const u8 = new Uint8Array(buf);
     const rate = new DataView(u8.buffer, u8.byteOffset, 4).getUint32(0, true);
@@ -122,10 +124,18 @@ export function createPlayback(deps: PlaybackDeps) {
     /** Coupure : silence, bouche et expressions remises à zéro, file vidée. */
     stop: stopPlayback,
     duck: setDuck,
+    /** Verrouillage : jeter la file et les nouveaux sons, sans les rejouer au retour. */
+    setMuted(on: boolean): void {
+      muted = on;
+      if (on) {
+        stopPlayback();
+        if (play.playing) { play.playing = false; link.send({ type: "playback", playing: false }); }
+      }
+    },
     /** Émotion à montrer quand le prochain morceau audio sera audible. */
-    markEmotion(expression: SpeechExpression): void { expressions.mark(expression); },
+    markEmotion(expression: SpeechExpression): void { if (!muted) expressions.mark(expression); },
     /** Geste à montrer quand le prochain morceau audio sera audible. */
-    markGesture(gesture: { intent: SpeechGesture; intensity: number }): void { speechGestures.mark(gesture); },
+    markGesture(gesture: { intent: SpeechGesture; intensity: number }): void { if (!muted) speechGestures.mark(gesture); },
   };
 }
 export type Playback = ReturnType<typeof createPlayback>;

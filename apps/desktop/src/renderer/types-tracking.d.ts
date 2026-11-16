@@ -1,6 +1,7 @@
 // Miroir du contrat agents.ts : ne pas importer le noyau et ses globaux Node dans Chromium.
 interface TrackingRecord {
   id: string;
+  source?: string;
   project: string;
   label: string;
   workspaceLabel?: string;
@@ -22,5 +23,6 @@ interface TrackingSnapshot {
   events: { eventId: string; agentId: string; at: number; kind: string; summary?: string }[];
   connection: { state: "connected" | "stale" | "offline" | "unknown"; lastSyncAt?: number; coverage: "full" | "partial" | "outage" | "unknown" };
   diagnostics?: { at: number; reason: string; correlationId?: string; component?: string; stage?: string; agentId?: string; eventId?: string; callId?: string }[];
+  sources?: { id: string; label: string; connection: TrackingSnapshot["connection"] }[];
 }
 interface TrackingPayload { snapshot: TrackingSnapshot; lang: string }

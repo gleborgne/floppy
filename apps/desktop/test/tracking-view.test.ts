@@ -85,6 +85,26 @@ it("donne un état vide utile quand le fournisseur n'a aucun agent", () => {
   expect(f.root.textContent).toContain("Unknown coverage");
 });
 
+it("montre les deux sources avec leur connexion et filtre par source", () => {
+  const f = fixture();
+  f.snapshot.sources = [
+    { id: "orca", label: "Orca", connection: { state: "connected", coverage: "full", lastSyncAt: Date.now() } },
+    { id: "t3code", label: "T3 Code", connection: { state: "offline", coverage: "outage" } },
+  ];
+  f.snapshot.agents[0]!.source = "T3 Code";
+  f.snapshot.agents[1]!.source = "Orca";
+  f.update({ snapshot: f.snapshot, lang: "fr" });
+  expect(f.root.textContent).toContain("Orca · Connectée");
+  expect(f.root.textContent).toContain("T3 Code · Hors ligne");
+  const input = f.search(); input.value = "T3 Code"; input.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(f.rows()).toHaveLength(1); expect(f.rows()[0]!.textContent).toContain("Camille");
+  f.update({ snapshot: f.snapshot, lang: "en" });
+  expect(f.root.textContent).toContain("T3 Code · Offline");
+  f.rows()[0]!.click(); expect(f.detail().textContent).toContain("T3 Code · Contoso");
+  f.snapshot.sources[0]!.connection.lastSyncAt = Date.now() - 180_000;
+  f.update({ snapshot: f.snapshot, lang: "en" }); expect(f.root.textContent).toContain("Orca · Stale data");
+});
+
 it("le filtre de projet distingue les homonymes et ferme le détail vers la bonne ligne", () => {
   const f = fixture(); f.snapshot.agents[1]!.label = "Camille";
   f.update({ snapshot: f.snapshot, lang: "fr" });
