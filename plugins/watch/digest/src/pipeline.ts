@@ -189,6 +189,11 @@ function href(url: string): string {
   return url.replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29");
 }
 
+/** Liste du dernier digest, réutilisable telle quelle dans un document. */
+export function digestArticleLinks(articles: DigestArticle[]): string {
+  return articles.map((a) => `${a.number}. [${esc(a.title)}](${href(a.url)})`).join("\n");
+}
+
 /**
  * Le document du digest, assemblé en code (pas par le modèle) : numéros uniques dans tout le document,
  * pour « le 3 ne m'intéresse pas ». Rend aussi la liste numérotée à garder en base.

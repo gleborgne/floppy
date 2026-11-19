@@ -123,6 +123,12 @@ export function createKernelProcess(deps: KernelProcessDeps): KernelProcess {
       };
       powerMonitor.on("lock-screen", () => setLocked(true));
       powerMonitor.on("unlock-screen", () => setLocked(false));
+      powerMonitor.on("resume", () => {
+        const state = powerMonitor.getSystemIdleState(1);
+        if (state !== "unknown" && (state === "locked") !== screenLocked) {
+          setLocked(state === "locked");
+        }
+      });
     }
     kernelWantsPort = false;
     problems.clear();

@@ -227,11 +227,11 @@ describe("plugin veille (avec le noyau)", () => {
     const parMots = await k.tools.call("watch_article", { search: "la crypto" });
     expect(parMots.text).toContain("https://blog.ai/3");
     const liste = await k.tools.call("watch_article", {});
-    expect(liste.text).toContain("1. A garder : Gemma 5");
-    expect(liste.text).toContain("2. A garder aussi : crypto et IA");
+    expect(liste.text).toContain("1. [A garder : Gemma 5](https://blog.ai/1)");
+    expect(liste.text).toContain("2. [A garder aussi : crypto et IA](https://blog.ai/3)");
     const rien = await k.tools.call("watch_article", { search: "TTS" });
-    expect(rien.text).toMatch(/Aucun titre ne parle de « TTS »[\s\S]*2\. A garder aussi/);
-    expect((await k.tools.call("watch_interests", {})).text).toContain("1. A garder : Gemma 5");
+    expect(rien.text).toMatch(/Aucun titre ne parle de « TTS »[\s\S]*2\. \[A garder aussi/);
+    expect((await k.tools.call("watch_interests", {})).text).toContain("1. [A garder : Gemma 5](https://blog.ai/1)");
 
     // Passage suivant : les anciens sont déjà vus ; le nouvel article crypto est retiré avant le modèle.
     feed = RSS([

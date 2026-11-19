@@ -16,7 +16,7 @@ import { createDesktopContributions } from '../src/desktop-contributions.ts';
 // Le vrai processus principal, dans un bac sans Electron ni processus/fichiers réels.
 function desktop(argv: string[] = [], idleState = 'active') {
   const events = new EventEmitter();
-  const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleState: () => idleState });
+  const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleState: vi.fn(() => idleState) });
   // Un nouveau processus du noyau à chaque lancement (comme utilityProcess.fork) ; `child` est le dernier.
   const forked: (EventEmitter & { postMessage: ReturnType<typeof vi.fn>; kill: ReturnType<typeof vi.fn> })[] = [];
   const fork = () => { const c = Object.assign(new EventEmitter(), { postMessage: vi.fn(), kill: vi.fn() }); forked.push(c); return c; };
@@ -78,6 +78,34 @@ it("transmet le verrouillage et le rétablit au chargement de l'avatar et après
   d.powerMonitor.emit('unlock-screen');
   d.avatarWindow.webContents.emit('did-finish-load');
   expect(d.child.postMessage).toHaveBeenLastCalledWith({ type: 'body-port', locked: false }, expect.anything());
+});
+
+it("réautorise la voix au réveil si la session a été déverrouillée sans événement", () => {
+  const d = desktop();
+  connectAvatar(d);
+  d.powerMonitor.emit('lock-screen');
+  expect(d.child.postMessage).toHaveBeenLastCalledWith({ type: 'session-lock', locked: true });
+
+  d.powerMonitor.getSystemIdleState.mockReturnValue('idle');
+  d.powerMonitor.emit('resume');
+  expect(d.child.postMessage).toHaveBeenLastCalledWith({ type: 'session-lock', locked: false });
+  d.avatarWindow.webContents.emit('did-finish-load');
+  expect(d.child.postMessage).toHaveBeenLastCalledWith({ type: 'body-port', locked: false }, expect.anything());
+});
+
+it("coupe la voix au réveil si la session est verrouillée et garde cet état si la lecture système est indéterminée", () => {
+  const d = desktop();
+  connectAvatar(d);
+  d.powerMonitor.getSystemIdleState.mockReturnValue('locked');
+  d.powerMonitor.emit('resume');
+  expect(d.child.postMessage).toHaveBeenLastCalledWith({ type: 'session-lock', locked: true });
+
+  d.child.postMessage.mockClear();
+  d.powerMonitor.getSystemIdleState.mockReturnValue('unknown');
+  d.powerMonitor.emit('resume');
+  expect(d.child.postMessage).not.toHaveBeenCalled();
+  d.powerMonitor.emit('unlock-screen');
+  expect(d.child.postMessage).toHaveBeenLastCalledWith({ type: 'session-lock', locked: false });
 });
 
 it("garde une seule entrée Réglages au boot, sans corps et après panne", () => {

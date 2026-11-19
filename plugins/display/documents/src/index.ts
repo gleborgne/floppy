@@ -228,7 +228,7 @@ export function createDocumentsPlugin(opts: DocumentsOptions = {}) {
         },
         {
           name: "open_document",
-          description: "Rouvre un ancien document dans la fenêtre. what : « last » (le dernier), une date (2026-11-06, today, yesterday), un tag (« watch ») ou des mots du titre.",
+          description: "Ouvre un document déjà enregistré dans la fenêtre. Pour afficher la dernière veille avec ses articles et leurs liens, utilise what: watch. Autres valeurs : « last » (le dernier), une date (2026-11-06, today, yesterday), un tag ou des mots du titre.",
           inputSchema: { type: "object", properties: { what: { type: "string" } }, required: ["what"] },
           level: "read",
           handler: async (a, meta) => {

@@ -204,6 +204,15 @@ describe("documents : outils du cerveau", () => {
     expect((await f.k.tools.call("show_document", { title: "T", markdown: "  " }, { origin: "avatar" })).status).toBe("failed");
   });
 
+  it("rouvre le digest avec ses liens même si une réponse plus récente porte sur la veille", async () => {
+    const f = await fixture([{ id: "avatar", caps: ["document"] }]);
+    const markdown = "1. [Gemma 5](https://example.com/gemma)";
+    const digest = await f.docs.save({ title: "Veille du jour", markdown, source: "watch", tags: ["watch"] });
+    await f.k.tools.call("show_document", { title: "Dernière veille", markdown: "1. Gemma 5" }, { origin: "avatar" });
+    await f.k.tools.call("open_document", { what: "watch" }, { origin: "avatar" });
+    expect(f.sent.at(-1)?.msg).toMatchObject({ type: "document", id: digest.id, markdown });
+  });
+
   it("open_document : dernier, date, tag, mots du titre, inconnu", async () => {
     const f = await fixture([{ id: "avatar", caps: ["document"] }]);
     const a = await f.docs.save({ title: "Comparatif abonnements", markdown: "a", source: "floppy", tags: ["answer"] });

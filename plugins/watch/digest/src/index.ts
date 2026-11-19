@@ -16,7 +16,7 @@ import type { BriefRequest, BriefSection, CompletionService, SearchService } fro
 import { PrefsStore } from "./prefs.ts";
 import { fetchFeed } from "./feeds.ts";
 import { WatchDb, type DigestArticle } from "./store.ts";
-import { runPipeline, digestMarkdown, type Interest, type PipelineConfig } from "./pipeline.ts";
+import { runPipeline, digestArticleLinks, digestMarkdown, type Interest, type PipelineConfig } from "./pipeline.ts";
 
 /** Texte construit pour chaque langue (fr, en). */
 const both = (f: (lang: "fr" | "en") => string): Text => T(f("fr"), f("en"));
@@ -452,16 +452,16 @@ export function createWatchPlugin(opts: WatchOptions = {}): PluginDef<Config> {
                   ? `- ${i.name}${i.enabled ? "" : " (off)"}: ${i.feeds.length} feeds, searches: ${i.queries.join(", ") || "none"}${p.likes.length ? `; likes: ${p.likes.join(", ")}` : ""}${p.avoids.length ? `; avoids: ${p.avoids.join(", ")}` : ""}${p.banned.length ? `; banned: ${p.banned.join(", ")}` : ""}`
                   : `- ${i.name}${i.enabled ? "" : " (désactivé)"} : ${i.feeds.length} flux, recherches : ${i.queries.join(", ") || "aucune"}${p.likes.length ? ` ; aime : ${p.likes.join(", ")}` : ""}${p.avoids.length ? ` ; évite : ${p.avoids.join(", ")}` : ""}${p.banned.length ? ` ; banned : ${p.banned.join(", ")}` : ""}`;
               });
-              const titles = d.map((x) => `${x.number}. ${x.title}`).join("\n");
+              const links = digestArticleLinks(d);
               return en
-                ? `${lines.join("\n")}\nLatest digest: ${d.length ? `${d.length} articles (details: watch_article)\n${titles}` : "none"}.`
-                : `${lines.join("\n")}\nDernier digest : ${d.length ? `${d.length} articles (détails : watch_article)\n${titles}` : "aucun"}.`;
+                ? `${lines.join("\n")}\n\nLatest digest: ${d.length ? `${d.length} articles (details: watch_article)\n\n${links}` : "none."}`
+                : `${lines.join("\n")}\n\nDernier digest : ${d.length ? `${d.length} articles (détails : watch_article)\n\n${links}` : "aucun."}`;
             }) };
           },
         },
         {
           name: "watch_article",
-          description: "Articles du dernier digest. Avec article (numéro) ou search (mots du sujet ou du titre : « TTS », « Gemma ») : détails de l'article (titre, source, résumé, adresse), pour en parler ou l'ouvrir avec open_url. Sans rien : la liste numérotée des titles. Appelle-le dès que l'utilisateur parle d'un article de sa veille, sans lui demander le numéro.",
+          description: "Articles du dernier digest. Pour afficher le digest complet, utilise open_document avec what: watch s'il est disponible. Avec article (numéro) ou search (mots du sujet ou du titre : « TTS », « Gemma ») : détails de l'article (titre, source, résumé, adresse), pour en parler ou l'ouvrir avec open_url. Sans argument : la liste numérotée avec liens Markdown. Si tu affiches cette liste avec show_document, recopie les liens avec leurs adresses. Appelle watch_article dès que l'utilisateur parle d'un article de sa veille, sans lui demander le numéro.",
           inputSchema: {
             type: "object",
             properties: {
@@ -482,11 +482,11 @@ export function createWatchPlugin(opts: WatchOptions = {}): PluginDef<Config> {
             const q = typeof a.search === "string" ? a.search.trim() : "";
             const found = q ? findArticles(d, q) : [];
             if (found.length === 1) return { status: "done", text: details(found[0]!) };
-            const list = (found.length ? found : d).map((x) => `${x.number}. ${x.title}`).join("\n");
+            const list = digestArticleLinks(found.length ? found : d);
             const head = !q ? T("Articles du dernier digest :", "Articles in the latest digest:")
               : found.length ? T(`Plusieurs articles parlent de « ${q} » :`, `Several articles match “${q}”:`)
               : T(`Aucun titre ne parle de « ${q} ». Articles du dernier digest :`, `No title matches “${q}”. Articles in the latest digest:`);
-            return { status: "done", text: T(`${tr(head, "fr")}\n${list}`, `${tr(head, "en")}\n${list}`) };
+            return { status: "done", text: T(`${tr(head, "fr")}\n\n${list}`, `${tr(head, "en")}\n\n${list}`) };
           },
         },
         {

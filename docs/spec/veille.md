@@ -57,7 +57,9 @@ Configuration (`floppy.yml`, `config:` du plugin) : `interests.<id>` avec `name`
 | « plus jamais de crypto » | `sujet, avis: jamais` | dans `banned` (retiré avant le modèle) |
 | « en fait la crypto ça va » | `sujet, avis: oublier` | retiré des listes |
 
-Autres outils : `watch_interests` (liste ; donne aussi les titres numérotés du dernier digest), `watch_article` (détail d'un article par son numéro ou par des mots du sujet, « l'article sur le TTS » ; sans rien, la liste des titres ; pour l'ouvrir avec `open_url`), `watch_edit_interest` (ajouter, modifier ou retirer un sujet, avec accord). « Modifier » ajoute ou retire des flux et des recherches, remplace la description ou renomme ; la demande d'accord dit ce qui change (« Modifier le centre d'intérêt « IA locale » (+ recherches : llama.cpp) »).
+Autres outils : `watch_interests` (centres d'intérêt et articles numérotés du dernier digest avec leurs liens), `watch_article` (détail d'un article par son numéro ou par des mots du sujet, « l'article sur le TTS » ; sans argument, la liste numérotée avec des liens Markdown), `watch_edit_interest` (ajouter, modifier ou retirer un sujet, avec accord). « Modifier » ajoute ou retire des flux et des recherches, remplace la description ou renomme ; la demande d'accord dit ce qui change (« Modifier le centre d'intérêt « IA locale » (+ recherches : llama.cpp) »).
+
+Pour afficher le dernier digest complet, Floppy rouvre le document enregistré avec `open_document` (`what: watch`). S'il affiche une liste d'articles avec `show_document`, il reprend les liens fournis par la veille.
 
 **Jamais de centre d'intérêt vide.** Sans flux ni recherche (à la voix, dans la fenêtre, ou après avoir tout retiré), le nom du centre d'intérêt devient sa recherche web : « ajoute un centre d'intérêt sur l'IA locale » cherche « IA locale ». Floppy le dit, et prévient si aucun moteur de recherche n'est choisi. « Fais ma veille maintenant » passe par l'outil du noyau `run_task`.
 

@@ -75,6 +75,9 @@ autres corps gardent leur sortie vocale et la mise en veille manuelle ne change 
 Ce blocage de la sortie couvre le TTS et les voix Live ; la génération peut continuer.
 L'état accompagne chaque nouveau port (rechargement de la fenêtre, relance du noyau ou
 du plugin), même si Floppy démarre alors que la session est déjà verrouillée.
+À la sortie de veille, le bureau relit l'état de la session et corrige le verrouillage
+mémorisé si un événement a manqué. Si le système renvoie un état indéterminé, le
+dernier état connu est conservé.
 
 ### Messages
 
