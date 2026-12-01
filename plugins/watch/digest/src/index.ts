@@ -7,16 +7,21 @@
 // - Deux slots, choisis dans la rubrique Veille : watch.triage (service completion, ex. Claude Sonnet) et
 //   watch.search (service search : SearXNG, Recherche Claude… ou aucun = flux RSS seulement).
 //   Ils sont empruntés (ctx.borrow) le temps du passage : rien ne tourne entre deux veilles.
-// - Pré-tri en code avant le modèle (déjà vus, trop vieux, mots bannis, doublons, plafond) : voir presort.ts.
+// - Pré-tri en code avant le modèle (déjà vus, trop vieux, mots bannis, même histoire fusionnée, plafond) : voir
+//   presort.ts ; puis datation de ce qui n'a pas de date, et rien de périmé : voir freshness.ts.
+// - Communautés (service discussions : Hacker News, Reddit…) : TOUTES celles ajoutées sont interrogées, avec
+//   votes et commentaires, qui comptent dans le classement (rank.ts).
+// - Outil watch_recap (« fais-moi le point sur X ») : recherche ponctuelle sur 30 jours et synthèse (recap.ts).
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { definePlugin, errorText, fold, T, TextError, tr, type ItemInfo, type OpResult, type Text, type ToolDef, type PluginDef } from "@floppy/core";
-import type { BriefRequest, BriefSection, CompletionService, SearchService } from "@floppy/contracts";
+import type { BriefRequest, BriefSection, CompletionService, DiscussionsService, SearchService } from "@floppy/contracts";
 import { PrefsStore } from "./prefs.ts";
 import { fetchFeed } from "./feeds.ts";
 import { WatchDb, type DigestArticle } from "./store.ts";
-import { runPipeline, digestArticleLinks, digestMarkdown, type Interest, type PipelineConfig } from "./pipeline.ts";
+import { runPipeline, digestArticleLinks, digestMarkdown, type DiscussionSource, type Interest, type PipelineConfig } from "./pipeline.ts";
+import { runRecap, recapSummary } from "./recap.ts";
 
 /** Texte construit pour chaque langue (fr, en). */
 const both = (f: (lang: "fr" | "en") => string): Text => T(f("fr"), f("en"));
@@ -36,6 +41,8 @@ const Config = z.object({
   batch: z.number().int().min(5).max(50).default(20),
   maxToModel: z.number().int().min(5).max(200).default(60),
   windowDays: z.number().int().min(1).max(30).default(2),
+  /** Jamais d'article plus vieux que ce nombre de jours, même après une longue pause. */
+  maxAgeDays: z.number().int().min(1).max(90).default(30),
 });
 type Config = z.infer<typeof Config>;
 
@@ -125,7 +132,8 @@ export function createWatchPlugin(opts: WatchOptions = {}): PluginDef<Config> {
       description: "Veille : flux RSS et recherches web sur tes centres d'intérêt, triés par un modèle, en digest Markdown chaque jour.",
       // brief : les meilleurs articles du digest du jour, rubrique du point du matin.
       provides: ["task", "brief"],
-      optional: ["documents"],
+      // discussions : les communautés ajoutées (Hacker News, Reddit…), toutes interrogées.
+      optional: ["documents", "discussions"],
       permissions: { net: ["*"] },
       sections: [{ id: "watch", label: T("Veille", "News watch"), description: T("Tes centres d'intérêt, le cerveau qui trie, le moteur de recherche. Affine à la voix : « le 3 ne m'intéresse pas ».", "Your interests, the sorting brain, the search engine. Fine-tune by voice: “number 3 doesn't interest me”.") }],
       slots: [
@@ -316,7 +324,16 @@ export function createWatchPlugin(opts: WatchOptions = {}): PluginDef<Config> {
       });
 
       // ---------------------------------------------------------------- la tâche
-      const pcfg: PipelineConfig = { threshold: cfg.threshold, batch: cfg.batch, maxToModel: cfg.maxToModel, windowDays: cfg.windowDays };
+      const pcfg: PipelineConfig = { threshold: cfg.threshold, batch: cfg.batch, maxToModel: cfg.maxToModel, windowDays: cfg.windowDays, maxAgeDays: cfg.maxAgeDays };
+      /** Emprunte toutes les communautés ajoutées (Hacker News, Reddit…), le temps d'un passage. */
+      const borrowDiscussions = async (): Promise<{ list: DiscussionSource[]; release(): void }> => {
+        const got = await Promise.all(ctx.offers("discussions").map(async (o) => {
+          const b = await ctx.borrowItem<DiscussionsService>("discussions", o.value);
+          return b ? { b, label: tr(o.label, lang()) } : undefined;
+        }));
+        const ok = got.filter((x) => !!x);
+        return { list: ok.map((x) => ({ label: x.label, service: x.b.service })), release: () => { for (const x of ok) x.b.release(); } };
+      };
       ctx.provide("task", {
         async run(taskId, input) {
           if (taskId !== "daily") throw new TextError(T(`tâche inconnue : ${taskId}`, `unknown task: ${taskId}`));
@@ -325,11 +342,12 @@ export function createWatchPlugin(opts: WatchOptions = {}): PluginDef<Config> {
           const tri = await ctx.borrow<CompletionService>("watch.triage");
           if (!tri) throw new TextError(T("aucun cerveau choisi pour le tri (Réglages, rubrique Veille)", "no brain chosen for sorting (Settings, News watch section)"));
           const rech = interests.some((i) => i.queries.length) ? await ctx.borrow<SearchService>("watch.search") : undefined;
+          const disc = await borrowDiscussions();
           try {
             const date = now();
             const r = await runPipeline({
               interests, prefs: (i) => prefs.merged(i), alreadySeen: (u) => db.seen(u),
-              completion: tri.service, ...(rech ? { search: rech.service } : {}), fetch: opts.fetch ?? ctx.fetch,
+              completion: tri.service, ...(rech ? { search: rech.service } : {}), discussions: disc.list, fetch: opts.fetch ?? ctx.fetch,
               now: date, ...(input.lastRun ? { lastRun: input.lastRun } : {}),
               cfg: pcfg, signal: input.signal, log: (level, m) => ctx.log(level, m), lang: lang(),
             });
@@ -356,6 +374,7 @@ export function createWatchPlugin(opts: WatchOptions = {}): PluginDef<Config> {
           } finally {
             tri.release();
             rech?.release();
+            disc.release();
           }
         },
       });
@@ -380,6 +399,8 @@ export function createWatchPlugin(opts: WatchOptions = {}): PluginDef<Config> {
       });
 
       // ---------------------------------------------------------------- outils pour le cerveau
+      /** Sujet du « point » en cours (un seul à la fois). */
+      let recapRunning: string | undefined;
       const tools: ToolDef[] = [
         {
           name: "watch_feedback",
@@ -523,6 +544,69 @@ export function createWatchPlugin(opts: WatchOptions = {}): PluginDef<Config> {
             }
             const r = add({ name: nom, description: a.description ?? "", feeds: a.feeds ?? [], queries: a.queries ?? [] });
             return { status: r.ok ? "done" : "failed", text: r.text };
+          },
+        },
+        {
+          name: "watch_recap",
+          description: "Fait le point sur un sujet, sur les derniers jours (30 par défaut) : cherche sur le web et dans les communautés (Hacker News, Reddit…), écarte ce qui est vieux, et écrit une synthèse avec ses sources (l'essentiel, ce qu'on en dit, où les avis divergent). « fais-moi le point sur llama.cpp », « qu'est-ce qui s'est dit sur Gemma 5 ce mois-ci ? ». Travail long (quelques minutes) en arrière-plan : le document arrive tout seul, dis juste que c'est lancé. topic : le sujet, en quelques mots ; days : nombre de jours (1 à 90) ; description : ce que l'utilisateur veut savoir, s'il le précise.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              topic: { type: "string", description: "Le sujet, en quelques mots (« llama.cpp », « Gemma 5 »)." },
+              days: { type: "integer", minimum: 1, maximum: 90, description: "Période en jours (défaut 30)." },
+              description: { type: "string", description: "Ce que l'utilisateur veut savoir, s'il le précise." },
+            },
+            required: ["topic"],
+          },
+          // Lit le web et écrit un document de Floppy, sans rien envoyer ni changer ailleurs.
+          level: "read",
+          waitPhrase: T("Je lance la recherche.", "Starting the search."),
+          handler: async (a, meta) => {
+            const topic = String(a.topic ?? "").trim().slice(0, 120);
+            if (!topic) return { status: "failed", text: T("Dis-moi sur quel sujet faire le point.", "Tell me which topic to recap.") };
+            if (recapRunning) return { status: "failed", text: T(`Je fais déjà le point sur « ${recapRunning} » : attends qu'il soit prêt.`, `I'm already working on a recap of “${recapRunning}”: wait until it is ready.`) };
+            const days = Math.min(90, Math.max(1, Math.round(Number(a.days) || 30)));
+            const tri = await ctx.borrow<CompletionService>("watch.triage");
+            if (!tri) return { status: "failed", text: T("Aucun cerveau choisi pour le tri (Réglages, rubrique Veille).", "No brain chosen for sorting (Settings, News watch section).") };
+            const rech = await ctx.borrow<SearchService>("watch.search");
+            const disc = await borrowDiscussions();
+            if (!rech && !disc.list.length) {
+              tri.release(); disc.release();
+              return { status: "failed", text: T("Pour faire le point, il me faut un moteur de recherche ou une communauté (Hacker News, Reddit) : Réglages, rubrique Veille.", "To make a recap, I need a search engine or a community (Hacker News, Reddit): Settings, News watch section.") };
+            }
+            recapRunning = topic;
+            const stop = new AbortController();
+            const dispose = ctx.effect(() => stop.abort());
+            const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(15 * 60_000)]);
+            const announce = (text: string) => { if (ctx.alive) ctx.emit("initiative", { source: ctx.id, key: `watch-recap:${Date.now()}`, importance: "normal", text }); };
+            void (async () => {
+              try {
+                const r = await runRecap({
+                  topic, days, ...(typeof a.description === "string" && a.description.trim() ? { description: a.description.trim() } : {}),
+                  completion: tri.service, ...(rech ? { search: rech.service } : {}), discussions: disc.list,
+                  fetch: opts.fetch ?? ctx.fetch, now: now(), signal, lang: lang(), log: (level, m) => ctx.log(level, m),
+                });
+                const summary = recapSummary(topic, r, days, lang());
+                const docs = ctx.maybe("documents");
+                if (r.markdown && docs) {
+                  const ref = await docs.save({ title: r.title, markdown: r.markdown, source: "watch", tags: ["watch", "recap"] });
+                  announce(summary);
+                  await docs.show(ref.id, meta.origin).catch((e) => ctx.log("warn", `point non montré : ${errorText(e)}`));
+                } else announce(summary);
+              } catch (e) {
+                announce(say(signal.aborted
+                  ? T(`Le point sur « ${topic} » s'est arrêté (trop long ou interrompu).`, `The recap on “${topic}” stopped (too long or interrupted).`)
+                  : T(`Le point sur « ${topic} » n'a pas marché : ${tr(errorText(e), "fr")}`, `The recap on “${topic}” failed: ${tr(errorText(e), "en")}`)));
+              } finally {
+                recapRunning = undefined;
+                tri.release(); rech?.release(); disc.release();
+                void dispose();
+              }
+            })();
+            return { status: "done", text: T(
+              `C'est lancé : je fais le point sur « ${topic} » (${days} derniers jours). Ça prend quelques minutes ; je te préviens quand c'est prêt.`,
+              `Started: I'm making a recap on “${topic}” (last ${days} days). It takes a few minutes; I'll tell you when it's ready.`,
+            ) };
           },
         },
       ];

@@ -86,6 +86,10 @@ describe("service search (slot)", () => {
     ]);
     expect(await b!.service.search("ia", { max: 1 })).toHaveLength(1);
     expect(asked).toEqual(["ia", "ia"]);
+    // Pour la Veille (since) : la question demande de l'actualité récente, et une page datée d'avant est écartée.
+    const recent = await b!.service.search("ia", { since: new Date("2026-11-10T00:00:00Z") });
+    expect(asked.at(-1)).toBe("ia\n(Seulement des pages publiées depuis le 2026-11-10 : de l'actualité récente. Écarte les pages plus anciennes et celles sans date de publication visible.)");
+    expect(recent.map((x) => x.title)).toEqual(["B"]);
     b!.release();
   });
 });

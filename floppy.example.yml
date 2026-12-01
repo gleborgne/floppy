@@ -182,6 +182,9 @@ plugins:
           feeds:
             - https://simonwillison.net/atom/everything/
             - https://www.reddit.com/r/LocalLLaMA/top/.rss?t=day
+  # --- Communities read by the news watch and by "give me a recap on…": votes and comments count in the ranking.
+  - { id: hackernews, plugin: hackernews }
+  - { id: reddit, plugin: reddit }
   # --- Notification channels (Settings → Notifications). Tokens live in the OS keychain.
   # --- Morning brief: calendar, emails, reminders, agents and news in one message (Settings → Morning brief).
   - { id: brief, plugin: brief }

@@ -71,6 +71,7 @@ flowchart LR
   s_coder(["coder"])
   s_completion(["completion"])
   s_delegate(["delegate"])
+  s_discussions(["discussions"])
   s_documents(["documents"])
   s_live(["live"])
   s_llm(["llm"])
@@ -186,8 +187,11 @@ flowchart LR
   p_watch --> s_task
   p_watch --> s_brief
   s_documents -.-> p_watch
+  s_discussions -.-> p_watch
   s_completion == "watch.triage" ==> p_watch
   s_search == "watch.search" ==> p_watch
+  p_hackernews["hackernews<br/>reddit"]
+  p_hackernews --> s_discussions
   p_notify_telegram["notify-telegram<br/>notify-mail"]
   p_notify_telegram --> s_notify
   p_voice_listen["voice-listen"]
@@ -219,6 +223,7 @@ Sans service (outils seuls) : `browser`, `calc`, `inbox`.
 | `coder` | `CoderService` (`packages/contracts/src/coder.ts`) | L'assistant IA de la fenêtre des réglages | `coder` | — |
 | `completion` | `CompletionService` (`packages/contracts/src/brain.ts`) | Un appel au modèle hors conversation | `llm-llamacpp`, `llm-openai`, `brain-claude-cli` | `orca` (slot `orca.summary`), `brief` (slot `brief.writer`), `watch` (slot `watch.triage`) |
 | `delegate` | `BrainService` (`packages/contracts/src/brain.ts`) | Un cerveau qui mène un tour | `brain-claude-cli`, `brain-codex-cli`, `brain-agy-cli`, `agent-opencode`, `agent-pi`, `agent-omp`, `agent-hermes` | `brain-aisdk` (slot `brain.delegate`) |
+| `discussions` | `DiscussionsService` (`packages/contracts/src/search.ts`) | — | `hackernews`, `reddit` | `watch` (facultatif) |
 | `documents` | `DocumentsService` (`packages/core/src/services.ts`) | Les documents Markdown de Floppy (veille, résumés) | `documents` | `agent-jobs` (facultatif), `scheduler` (facultatif), `brief` (facultatif), `watch` (facultatif), noyau |
 | `live` | `LiveService` (`packages/contracts/src/voice.ts`) | Un modèle « Live » qui écoute et parle lui-même (Gemini, GPT) ; les outils passent par lui ou par délégation | `live-gemini`, `live-openai` | `conversation` (slot `conversation.live`) |
 | `llm` | `LlmService` (`packages/contracts/src/brain.ts`) ; cite `brain` | Un modèle de langage en service | `llm-llamacpp`, `llm-openai`, `brain-claude-cli`, `brain-codex-cli`, `brain-agy-cli`, `agent-opencode`, `agent-pi`, `agent-omp`, `agent-hermes` | `brain-aisdk` (slot `brain.main`) |

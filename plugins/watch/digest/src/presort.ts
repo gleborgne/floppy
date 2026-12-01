@@ -1,5 +1,7 @@
 // Pré-tri en code, avant le modèle : moins d'articles à lire = moins cher, plus rapide, plus juste.
-// Ordre : déjà vus → trop vieux → mots bannis → doublons entre sources → plafond (les plus récents).
+// Ordre : déjà vus → trop vieux → mots bannis → même histoire (fusionnée) → plafond (les plus récents).
+// La même histoire vue à plusieurs endroits (même adresse, ou titres presque identiques) devient UN article,
+// qui garde les autres endroits dans `also` (avec leurs votes) : « vu sur 3 sources ».
 import { wordsKey } from "@floppy/core";
 
 export interface Article {
@@ -12,6 +14,22 @@ export interface Article {
   excerpt: string;
   /** Id du centre d'intérêt. */
   interest: string;
+  /** D'où il vient : un flux, une recherche web, une communauté (Hacker News, Reddit…). */
+  kind?: "feed" | "search" | "discussion";
+  /** Votes et commentaires, si la source les donne. */
+  engagement?: { points?: number; comments?: number };
+  /** Fil de discussion sur l'article (page Hacker News, Reddit…). */
+  discussion?: string;
+  /** Autres endroits où la même histoire a été vue. */
+  also?: { source: string; url: string; engagement?: { points?: number; comments?: number } }[];
+}
+
+/** Ajoute `b` (même histoire) à `a` : un endroit de plus, et la date si `a` n'en a pas. */
+function merge(a: Article, b: Article): void {
+  if (!a.date && b.date) a.date = b.date;
+  if (!a.discussion && b.discussion) a.discussion = b.discussion;
+  if (a.source === b.source && !b.discussion) return;
+  a.also = [...(a.also ?? []), { source: b.source, url: b.discussion ?? b.url, ...(b.engagement ? { engagement: b.engagement } : {}) }];
 }
 
 export interface PresortResult {
@@ -71,15 +89,20 @@ export function presort(items: Article[], opts: {
 }): PresortResult {
   const removed = { seen: 0, old: 0, banned: 0, duplicates: 0, cap: 0, invalid: 0 };
   const seenNow = new Set<string>();
+  const byUrl = new Map<string, Article>();
   const out: Article[] = [];
   for (const a of items) {
     if (!/^https?:\/\//i.test(a.url) || !a.title) { removed.invalid++; continue; }
     const key = normUrl(a.url);
+    const twin = byUrl.get(key);
+    if (twin && twin.interest === a.interest) { merge(twin, a); removed.duplicates++; continue; }
     if (seenNow.has(key) || opts.alreadySeen(key)) { removed.seen++; continue; }
     seenNow.add(key);
     if (a.date && Date.parse(a.date) < opts.since.getTime()) { removed.old++; continue; }
     if (opts.banned(a.interest).some((b) => mentions(`${a.title} ${a.excerpt}`, b))) { removed.banned++; continue; }
-    if (out.some((o) => sameStory(o.title, a.title))) { removed.duplicates++; continue; }
+    const same = out.find((o) => o.interest === a.interest && sameStory(o.title, a.title));
+    if (same) { merge(same, a); removed.duplicates++; continue; }
+    byUrl.set(key, a);
     out.push(a);
   }
   // Plafond par centre d'intérêt : les plus récents d'abord (sans date : à la fin).

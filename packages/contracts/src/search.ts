@@ -9,6 +9,10 @@ export interface SearchHit {
   source?: string;
   /** Date de publication, si connue (ISO 8601). */
   date?: string;
+  /** Engouement, si la source le donne (votes, commentaires) : sert au classement de la Veille. */
+  engagement?: { points?: number; comments?: number };
+  /** Fil de discussion (ex. la page Hacker News ou Reddit), quand `url` est l'article commenté. */
+  discussion?: string;
 }
 
 /**
@@ -22,8 +26,16 @@ export interface SearchService {
   search(q: string, opts?: { max?: number; /** Seulement après cette date (au mieux). */ since?: Date; signal?: AbortSignal }): Promise<SearchHit[]>;
 }
 
+/**
+ * Discussions d'une communauté (Hacker News, Reddit…) : ce que les gens disent d'un sujet, avec votes et commentaires.
+ * Même forme que `search`, mais la Veille les interroge TOUS (ctx.offers), pas un seul choisi dans un slot.
+ * Chaque résultat a une date (sinon il est écarté) et, si possible, `engagement` et `discussion`.
+ */
+export type DiscussionsService = SearchService;
+
 declare module "@floppy/core" {
   interface Services {
     search: SearchService;
+    discussions: DiscussionsService;
   }
 }

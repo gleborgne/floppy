@@ -21,6 +21,7 @@ const DEFAULTS: Record<string, string | undefined> = {
   coder: "coder",
   completion: "llm-llamacpp",
   delegate: "brain-claude-cli",
+  discussions: "hackernews",
   documents: "documents",
   live: "live-gemini",
   llm: "llm-llamacpp",

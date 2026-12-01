@@ -107,6 +107,17 @@ async function run(exec: Context["exec"], exe: string, args: string[], cwd: stri
   return (await exec(exe, args, { cwd, env: cleanEnv(), timeoutMs, ...(signal ? { signal } : {}) })).stdout;
 }
 
+/**
+ * Recherche pour la Veille : seulement ce qui a été publié depuis `since`. Sans cette consigne, le moteur rend
+ * volontiers des pages de plusieurs années (guides, vieilles dépêches) : la Veille ramenait des machins périmés.
+ */
+export function recentQuestion(q: string, since: Date, lang = "fr"): string {
+  const day = since.toISOString().slice(0, 10);
+  return lang === "en"
+    ? `${q}\n(Only pages published on or after ${day}: recent news. Leave out older pages and pages with no visible publication date.)`
+    : `${q}\n(Seulement des pages publiées depuis le ${day} : de l'actualité récente. Écarte les pages plus anciennes et celles sans date de publication visible.)`;
+}
+
 /** Consignes + date du jour (sinon le modèle se trompe de jour : « demain », « ce week-end »). */
 export function systemFor(now = new Date(), lang = "fr"): string {
   if (lang === "en") {
@@ -232,8 +243,12 @@ export function createWebsearchPlugin(searcher: Searcher = cliSearcher) {
           f.provide("search", {
             label: cfg.engine === "codex" ? "Recherche Codex" : "Recherche Claude", cloud: true,
             async search(q, opts) {
-              const r = await searcher(q, cfg, workdir, opts?.signal, ctx.assistant.language, ctx.exec);
-              const hits = r.results.map((x) => ({ title: x.title, url: x.url, summary: x.summary || undefined, source: x.source || undefined, ...(publicationDate(x.date) ? { date: publicationDate(x.date)! } : {}) }));
+              const lang = ctx.assistant.language;
+              const r = await searcher(opts?.since ? recentQuestion(q, opts.since, lang) : q, cfg, workdir, opts?.signal, lang, ctx.exec);
+              const hits = r.results
+                .map((x) => ({ title: x.title, url: x.url, summary: x.summary || undefined, source: x.source || undefined, ...(publicationDate(x.date) ? { date: publicationDate(x.date)! } : {}) }))
+                // Le moteur peut quand même rendre une page plus ancienne : sa date le dit, on l'écarte.
+                .filter((x) => !opts?.since || !x.date || Date.parse(x.date) >= opts.since.getTime());
               return opts?.max ? hits.slice(0, opts.max) : hits;
             },
           });
